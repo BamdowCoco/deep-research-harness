@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
-from app.db.models import Evidence, Run, RunStatus, RunStep, Source
+from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
 from app.graph.planner import plan_questions
 from app.tools.search import get_search_provider
 
@@ -84,6 +84,22 @@ async def get_run_sources(session: AsyncSession, run_id: str) -> list[Source]:
     return list((await session.execute(stmt)).scalars().all())
 
 
+async def get_report(session: AsyncSession, run_id: str) -> Report:
+    """取某次运行生成的报告。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    :return: :class:`Report` 实例。
+    :raises AppError: 报告尚未生成时抛 404。
+    """
+    report = (
+        await session.execute(select(Report).where(Report.run_id == run_id))
+    ).scalar_one_or_none()
+    if report is None:
+        raise AppError(ErrorCode.NOT_FOUND, "报告尚未生成", status_code=404)
+    return report
+
+
 async def _judge_evidence(session: AsyncSession, run: Run, questions: list[str]) -> tuple[int, int]:
     """从来源摘要里抽可引用句，落 ``evidence``。
 
@@ -119,6 +135,69 @@ async def _judge_evidence(session: AsyncSession, run: Run, questions: list[str])
             )
             count += 1
     return count, conflicts
+
+
+async def _write_report(
+    session: AsyncSession, run: Run, questions: list[str]
+) -> tuple[Report, list[dict[str, Any]], dict[int, str]]:
+    """生成报告并落库（可核查率先置 0，由 verifier 回填）。
+
+    :param session: 数据库会话。
+    :param run: 当前运行。
+    :param questions: 子问题。
+    :return: ``(report, citations, source_id -> 原文)``。
+    """
+    from app.graph.report import build_report
+
+    rows = (
+        await session.execute(
+            select(Evidence, Source)
+            .join(Source, Evidence.source_id == Source.id)
+            .where(Evidence.run_id == run.id)
+            .order_by(Evidence.relevance.desc())
+        )
+    ).all()
+
+    evidences = [
+        {
+            "quote": evidence.quote,
+            "url": source.url,
+            "title": source.title,
+            "source_id": source.id,
+            "relevance": evidence.relevance,
+        }
+        for evidence, source in rows
+    ]
+    markdown, citations = build_report(topic=run.topic, questions=questions, evidences=evidences)
+
+    report = Report(run_id=run.id, markdown=markdown, citations=citations, verified_ratio=0.0)
+    session.add(report)
+    await session.commit()
+    await session.refresh(report)
+
+    texts = {source.id: (source.text or "") for _, source in rows}
+    return report, citations, texts
+
+
+async def _verify_report(
+    session: AsyncSession, report: Report, citations: list[dict[str, Any]], texts: dict[int, str]
+) -> tuple[float, int]:
+    """校验引用并回填可核查率。
+
+    :param session: 数据库会话。
+    :param report: 已生成的报告。
+    :param citations: 引用列表。
+    :param texts: ``source_id -> 原文``。
+    :return: ``(可核查率, 失败条数)``。
+    """
+    from app.graph.report import verify_citations
+
+    ratio, failures = verify_citations(citations, texts)
+    failure_ids = {f["n"] for f in failures}
+    report.citations = [{**c, "verified": c["n"] not in failure_ids} for c in citations]
+    report.verified_ratio = ratio
+    await session.commit()
+    return ratio, len(failures)
 
 
 async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
@@ -199,7 +278,37 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         )
         await session.commit()
 
-        run.status = RunStatus.EVIDENCE_READY
+        seq += 1
+        t0 = time.perf_counter()
+        report, citations, texts = await _write_report(session, run, questions)
+        session.add(
+            RunStep(
+                run_id=run.id,
+                seq=seq,
+                node="writer",
+                status="ok",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+                output={"citations": len(citations)},
+            )
+        )
+        await session.commit()
+
+        seq += 1
+        t0 = time.perf_counter()
+        verified_ratio, failures = await _verify_report(session, report, citations, texts)
+        session.add(
+            RunStep(
+                run_id=run.id,
+                seq=seq,
+                node="verifier",
+                status="ok",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+                output={"verified_ratio": verified_ratio, "failures": failures},
+            )
+        )
+        await session.commit()
+
+        run.status = RunStatus.COMPLETED
         run.used_steps = seq
         run.finished_at = datetime.now()
         await session.commit()
