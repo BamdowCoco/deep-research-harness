@@ -24,14 +24,14 @@ const metrics = computed(() => [
   </div>
 
   <div class="grid four" style="margin-bottom: 12px">
-    <div v-for="m in metrics" :key="m.label" class="card pad">
+    <div v-for="m in metrics" :key="m.label" class="card pad metric">
       <div class="hint">{{ m.label }}</div>
       <div class="mono" style="font-size: 24px; font-weight: 600; margin: 4px 0">{{ m.value }}</div>
       <div class="hint">{{ m.note }}</div>
     </div>
   </div>
 
-  <div class="grid two">
+  <div class="grid two stretch">
     <div class="card">
       <table>
         <thead><tr><th>题号</th><th>课题</th><th>类型</th><th>结果</th><th class="num">引用</th><th class="num">成本</th></tr></thead>

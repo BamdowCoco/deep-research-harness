@@ -7,6 +7,7 @@ const route = useRoute();
 const router = useRouter();
 const run = computed(() => runs.find((r) => r.id === route.params.id) || runs[0]);
 const selected = ref(steps[steps.length - 1]);
+const layout = ref<"split" | "stack">("split");
 const cancelled = ref(false);
 
 const totalCost = computed(() => steps.reduce((n, s) => n + s.costCents, 0));
@@ -31,6 +32,10 @@ function nodeTone(status: string) {
       </div>
     </div>
     <div class="actions">
+      <div class="seg">
+        <button :class="{ on: layout === 'split' }" @click="layout = 'split'">左右</button>
+        <button :class="{ on: layout === 'stack' }" @click="layout = 'stack'">上下</button>
+      </div>
       <button class="btn ghost" @click="router.push('/')">返回列表</button>
       <button class="btn danger" :disabled="run.status === 'completed' || cancelled" @click="cancelled = true">
         {{ cancelled ? "已请求取消" : "取消运行" }}
@@ -45,7 +50,7 @@ function nodeTone(status: string) {
     <RouterLink :to="`/runs/${run.id}/sandbox`">沙箱</RouterLink>
   </div>
 
-  <div class="grid two">
+  <div class="grid" :class="layout === 'split' ? 'two' : 'stack'">
     <div>
       <div class="card pad" style="margin-bottom: 12px">
         <div style="display: flex; gap: 24px; flex-wrap: wrap">
@@ -93,8 +98,8 @@ function nodeTone(status: string) {
       </div>
     </div>
 
-    <aside class="card pad">
-      <div class="hint" style="letter-spacing: 0.08em">步骤详情</div>
+    <aside class="card pad detail-pane">
+      <div class="hint" style="letter-spacing: 0.08em">步骤详情 / 日志</div>
       <div style="font-weight: 600; margin: 6px 0 2px">{{ selected.node }}</div>
       <div class="hint mono">seq {{ selected.seq }} · {{ selected.ms }}ms · {{ selected.costCents }} 分</div>
 

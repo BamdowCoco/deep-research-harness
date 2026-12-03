@@ -6,10 +6,22 @@ import { runs, statusText, statusTone } from "../data";
 const router = useRouter();
 const filter = ref<"all" | "active" | "done">("all");
 
+const PRIORITY: Record<string, number> = {
+  running: 0, planning: 1, queued: 2, waiting_approval: 3, completed: 8, failed: 9, cancelled: 9,
+};
+
+function byStatusThenTime(a: (typeof runs)[number], b: (typeof runs)[number]) {
+  const d = (PRIORITY[a.status] ?? 5) - (PRIORITY[b.status] ?? 5);
+  return d !== 0 ? d : a.id < b.id ? 1 : -1;
+}
+
 const visible = computed(() => {
-  if (filter.value === "active") return runs.filter((r) => ["running", "planning", "queued", "waiting_approval"].includes(r.status));
-  if (filter.value === "done") return runs.filter((r) => ["completed", "failed", "cancelled"].includes(r.status));
-  return runs;
+  const base = runs.filter((r) => {
+    if (filter.value === "active") return ["running", "planning", "queued", "waiting_approval"].includes(r.status);
+    if (filter.value === "done") return ["completed", "failed", "cancelled"].includes(r.status);
+    return true;
+  });
+  return [...base].sort(byStatusThenTime);
 });
 
 function open(id: string) {

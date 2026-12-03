@@ -73,10 +73,14 @@ a:hover { text-decoration: underline; }
 
 /* ---------- 基础件 ---------- */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.metric { min-height: 96px; display: flex; flex-direction: column; justify-content: space-between; }
+.grid.two.stretch { align-items: stretch; }
 .card.pad { padding: 16px; }
 .grid { display: grid; gap: 12px; }
 .grid > * { min-width: 0; }
 .grid.two { grid-template-columns: 1fr 320px; align-items: start; }
+.grid.stack { grid-template-columns: 1fr; }
+.grid.stack .detail-pane pre.code { max-height: 300px; }
 .grid.three { grid-template-columns: repeat(3, 1fr); }
 .grid.four { grid-template-columns: repeat(4, 1fr); }
 
@@ -118,6 +122,10 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr:last-child td { border-bottom: 0; }
 tbody tr.row { cursor: pointer; }
 tbody tr.row:hover { background: #f8faff; }
+
+.seg { display: inline-flex; gap: 2px; border: 1px solid var(--line); border-radius: 8px; padding: 3px; background: #fff; }
+.seg button { border: 0; background: none; font: 500 12px inherit; color: var(--muted); padding: 6px 10px; min-height: 32px; border-radius: 6px; cursor: pointer; }
+.seg button.on { background: var(--ink); color: #fff; }
 
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
 .tabs a { padding: 9px 12px; font-size: 13px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }

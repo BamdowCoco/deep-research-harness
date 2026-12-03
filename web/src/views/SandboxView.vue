@@ -5,7 +5,14 @@ import { sandboxRuns } from "../data";
 
 const route = useRoute();
 const runId = computed(() => route.params.id);
-const selected = ref(sandboxRuns[2]);
+const ordered = computed(() =>
+  [...sandboxRuns].sort((a, b) => {
+    const pa = a.status === "pending" ? 0 : 1;
+    const pb = b.status === "pending" ? 0 : 1;
+    return pa !== pb ? pa - pb : b.id - a.id;
+  }),
+);
+const selected = ref(ordered.value[0]);
 const decided = ref<"approved" | "rejected" | null>(null);
 
 const tone = (s: string) =>
@@ -29,39 +36,7 @@ const label = (s: string) =>
     <RouterLink :to="`/runs/${runId}/sandbox`">沙箱</RouterLink>
   </div>
 
-  <div class="grid two">
-    <div>
-      <div class="card">
-        <table>
-          <thead><tr><th class="num">#</th><th>状态</th><th class="num">耗时</th><th>时间</th><th>说明</th></tr></thead>
-          <tbody>
-            <tr
-              v-for="s in sandboxRuns"
-              :key="s.id"
-              class="row"
-              :style="selected.id === s.id ? 'background:#f8faff' : ''"
-              @click="selected = s; decided = null"
-            >
-              <td class="num mono">{{ s.id }}</td>
-              <td><span class="pill" :class="tone(s.status)"><i class="dot" />{{ label(s.status) }}</span></td>
-              <td class="num mono">{{ s.ms ? s.ms + "ms" : "—" }}</td>
-              <td class="hint mono">{{ s.at }}</td>
-              <td class="small">{{ s.reason || (s.status === "pending" ? "等待人工确认" : "执行完成") }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="card pad" style="margin-top: 12px">
-        <div class="hint" style="letter-spacing: 0.08em">隔离策略</div>
-        <div class="grid three" style="margin-top: 10px; gap: 10px">
-          <div class="hint">容器无网络<br /><b class="mono">--network none</b></div>
-          <div class="hint">只读根 + tmpfs<br /><b class="mono">read-only</b></div>
-          <div class="hint">限额与超时<br /><b class="mono">256m / 10s</b></div>
-        </div>
-      </div>
-    </div>
-
+  <div class="grid stack">
     <aside class="card pad">
       <div style="display: flex; justify-content: space-between; align-items: baseline">
         <div class="hint" style="letter-spacing: 0.08em">执行详情</div>
@@ -92,5 +67,38 @@ const label = (s: string) =>
         </div>
       </div>
     </aside>
+    <div>
+      <div class="card">
+        <table>
+          <thead><tr><th class="num">#</th><th>状态</th><th class="num">耗时</th><th>时间</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr
+              v-for="s in ordered"
+              :key="s.id"
+              class="row"
+              :style="selected.id === s.id ? 'background:#f8faff' : ''"
+              @click="selected = s; decided = null"
+            >
+              <td class="num mono">{{ s.id }}</td>
+              <td><span class="pill" :class="tone(s.status)"><i class="dot" />{{ label(s.status) }}</span></td>
+              <td class="num mono">{{ s.ms ? s.ms + "ms" : "—" }}</td>
+              <td class="hint mono">{{ s.at }}</td>
+              <td class="small">{{ s.reason || (s.status === "pending" ? "等待人工确认" : "执行完成") }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card pad" style="margin-top: 12px">
+        <div class="hint" style="letter-spacing: 0.08em">隔离策略</div>
+        <div class="grid three" style="margin-top: 10px; gap: 10px">
+          <div class="hint">容器无网络<br /><b class="mono">--network none</b></div>
+          <div class="hint">只读根 + tmpfs<br /><b class="mono">read-only</b></div>
+          <div class="hint">限额与超时<br /><b class="mono">256m / 10s</b></div>
+        </div>
+      </div>
+    </div>
+
+
   </div>
 </template>
