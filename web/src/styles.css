@@ -116,6 +116,12 @@ a:hover { text-decoration: underline; }
 
 table { width: 100%; border-collapse: collapse; }
 input[type='checkbox'] { width: 24px; height: 24px; accent-color: var(--indigo); }
+.check { position: relative; display: flex; align-items: center; gap: 9px; min-height: 24px; cursor: pointer; }
+.check input { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; margin: 0; opacity: 0; cursor: pointer; }
+.check .box { width: 18px; height: 18px; border: 1.5px solid #c7ccd8; border-radius: 5px; background: #fff; display: inline-grid; place-items: center; flex: none; transition: background .12s, border-color .12s; }
+.check input:checked ~ .box { background: var(--indigo); border-color: var(--indigo); }
+.check input:checked ~ .box::after { content: "✓"; color: #fff; font-size: 12px; line-height: 1; }
+.check input:focus-visible ~ .box { outline: 2px solid #c7ccff; outline-offset: 2px; }
 th, td { white-space: nowrap; padding: 11px 14px; border-bottom: 1px solid var(--line); text-align: left; font-size: 13px; vertical-align: middle; }
 th { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: 0.04em; background: #fafbfd; white-space: nowrap; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }

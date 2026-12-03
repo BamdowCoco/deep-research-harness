@@ -41,14 +41,20 @@ function esc(text: string): string {
   return text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
 }
 
-function inline(text: string): string {
+function inline(text: string, links: Map<number, string>): string {
   return esc(text)
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
-    .replace(/\[(\d+)\]/g, '<span class="cite">[$1]</span>');
+    .replace(/\[(\d+)\]/g, (_, n) => {
+      const url = links.get(Number(n));
+      const label = `[${n}]`;
+      return url
+        ? `<a class="cite" href="${url}" target="_blank" rel="noreferrer">${label}</a>`
+        : `<span class="cite">${label}</span>`;
+    });
 }
 
 /** 极简 Markdown：支持 #/##、列表、段落与引用角标，够报告展示。 */
-function mdToHtml(md: string): string {
+function mdToHtml(md: string, links: Map<number, string>): string {
   const out: string[] = [];
   let inList = false;
   for (const raw of md.split("\n")) {
@@ -61,24 +67,28 @@ function mdToHtml(md: string): string {
       continue;
     }
     if (line.startsWith("## ")) {
-      out.push(`<h3>${inline(line.slice(3))}</h3>`);
+      out.push(`<h3>${inline(line.slice(3), links)}</h3>`);
     } else if (line.startsWith("# ")) {
-      out.push(`<h2>${inline(line.slice(2))}</h2>`);
+      out.push(`<h2>${inline(line.slice(2), links)}</h2>`);
     } else if (line.startsWith("- ")) {
       if (!inList) {
         out.push("<ul>");
         inList = true;
       }
-      out.push(`<li>${inline(line.slice(2))}</li>`);
+      out.push(`<li>${inline(line.slice(2), links)}</li>`);
     } else {
-      out.push(`<p>${inline(line)}</p>`);
+      out.push(`<p>${inline(line, links)}</p>`);
     }
   }
   if (inList) out.push("</ul>");
   return out.join("");
 }
 
-const rendered = computed(() => mdToHtml(report.value?.markdown ?? ""));
+const rendered = computed(() => {
+  const links = new Map<number, string>();
+  for (const c of report.value?.citations ?? []) links.set(c.n, c.url);
+  return mdToHtml(report.value?.markdown ?? "", links);
+});
 </script>
 
 <template>
@@ -129,5 +139,5 @@ const rendered = computed(() => mdToHtml(report.value?.markdown ?? ""));
 .report h3 { font-size: 14px; margin: 20px 0 8px; }
 .report p, .report li { font-size: 13.5px; line-height: 1.85; }
 .report ul { padding-left: 18px; }
-.report .cite { font: 600 12px var(--mono); color: var(--indigo); background: var(--indigo-soft); border-radius: 4px; padding: 1px 5px; margin-left: 2px; }
+.report .cite { text-decoration: none; font: 600 12px var(--mono); color: var(--indigo); background: var(--indigo-soft); border-radius: 4px; padding: 1px 5px; margin-left: 2px; }
 </style>

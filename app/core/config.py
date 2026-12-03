@@ -36,7 +36,8 @@ class Settings(BaseSettings):
     budget_max_tokens: int = 200_000
     budget_max_cost_cents: int = 500
 
-    sandbox_base_url: str = "http://127.0.0.1:8300"
+    sandbox_mode: str = "local"  # local（调试）| docker（隔离）
+    sandbox_image: str = "deep-research-sandbox:0.1"
     sandbox_timeout_seconds: int = 10
 
     checkpoint_path: str = "data/checkpoints.db"

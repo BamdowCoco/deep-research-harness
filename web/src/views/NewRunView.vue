@@ -81,9 +81,10 @@ async function submit() {
       </div>
 
       <div class="field">
-        <label style="display: flex; align-items: center; gap: 8px">
+        <label class="check">
           <input v-model="sandbox" type="checkbox" />
-          允许代码执行（统计与计算类任务）
+          <span class="box" />
+          <span>允许代码执行（统计与计算类任务）</span>
         </label>
         <div class="hint">执行在无网络沙箱里，需要人工确认后才会运行。</div>
       </div>
