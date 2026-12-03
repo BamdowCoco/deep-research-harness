@@ -20,9 +20,23 @@ from contextlib import redirect_stdout
 from typing import Any
 
 BANNED_IMPORTS = {
-    "os", "sys", "subprocess", "socket", "shutil", "pathlib", "glob",
-    "multiprocessing", "threading", "ctypes", "importlib", "builtins",
-    "tempfile", "pickle", "requests", "httpx", "urllib",
+    "os",
+    "sys",
+    "subprocess",
+    "socket",
+    "shutil",
+    "pathlib",
+    "glob",
+    "multiprocessing",
+    "threading",
+    "ctypes",
+    "importlib",
+    "builtins",
+    "tempfile",
+    "pickle",
+    "requests",
+    "httpx",
+    "urllib",
 }
 BANNED_CALLS = {"eval", "exec", "compile", "__import__", "open", "input", "breakpoint"}
 MAX_CODE_CHARS = 20000
@@ -109,9 +123,7 @@ def run(code: str, timeout: int, memory_mb: int) -> dict[str, Any]:
         "status": "ok",
         "stdout": buffer.getvalue()[:MAX_OUTPUT_CHARS],
         "vars": {
-            key: repr(value)[:200]
-            for key, value in scope.items()
-            if not key.startswith("__")
+            key: repr(value)[:200] for key, value in scope.items() if not key.startswith("__")
         },
     }
 

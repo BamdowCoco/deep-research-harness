@@ -1,0 +1,133 @@
+"""运行用例：创建、执行、查询。
+
+W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
+执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
+"""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError, ErrorCode
+from app.db.models import Run, RunStatus, RunStep, Source
+from app.graph.planner import plan_questions
+from app.tools.search import get_search_provider
+
+
+async def create_run(session: AsyncSession, *, topic: str, max_steps: int | None = None) -> Run:
+    """创建一次运行（排队态），预算取默认值。"""
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    run = Run(
+        topic=topic.strip(),
+        status=RunStatus.QUEUED,
+        budget_max_steps=max_steps or settings.budget_max_steps,
+        budget_max_tokens=settings.budget_max_tokens,
+        budget_max_cost_cents=settings.budget_max_cost_cents,
+    )
+    session.add(run)
+    await session.commit()
+    await session.refresh(run)
+    return run
+
+
+async def list_runs(session: AsyncSession, *, limit: int = 50) -> list[Run]:
+    stmt = select(Run).order_by(Run.created_at.desc()).limit(limit)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def get_run(session: AsyncSession, run_id: str) -> Run:
+    run = await session.get(Run, run_id)
+    if run is None:
+        raise AppError(ErrorCode.NOT_FOUND, "运行不存在", status_code=404)
+    return run
+
+
+async def get_run_steps(session: AsyncSession, run_id: str) -> list[RunStep]:
+    stmt = select(RunStep).where(RunStep.run_id == run_id).order_by(RunStep.seq)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def get_run_sources(session: AsyncSession, run_id: str) -> list[Source]:
+    stmt = select(Source).where(Source.run_id == run_id).order_by(Source.id)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
+    """执行 W1 链路：拆题 → 每个子问题检索 → 去重落 sources。
+
+    :param session: 数据库会话。
+    :param run: 已创建的运行。
+    :return: 汇总（子问题数、来源数、耗时）。
+    """
+    provider = get_search_provider()
+    run.status = RunStatus.RUNNING
+    run.started_at = run.started_at or datetime.now()
+    await session.commit()
+
+    seq = 0
+    started = time.perf_counter()
+    try:
+        seq += 1
+        t0 = time.perf_counter()
+        questions = await plan_questions(run.topic)
+        session.add(
+            RunStep(
+                run_id=run.id,
+                seq=seq,
+                node="planner",
+                status="ok",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+                output={"questions": questions},
+            )
+        )
+        await session.commit()
+
+        seq += 1
+        t0 = time.perf_counter()
+        seen: set[str] = set()
+        hits_total = 0
+        for question in questions:
+            for hit in await provider.search(question, limit=5):
+                hits_total += 1
+                if hit.url in seen:
+                    continue
+                seen.add(hit.url)
+                session.add(Source(run_id=run.id, url=hit.url, title=hit.title, domain=hit.domain))
+        session.add(
+            RunStep(
+                run_id=run.id,
+                seq=seq,
+                node="search",
+                status="ok",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+                output={"questions": len(questions), "hits": hits_total, "unique": len(seen)},
+            )
+        )
+        await session.commit()
+
+        run.status = RunStatus.SOURCES_READY
+        run.used_steps = seq
+        run.finished_at = datetime.now()
+        await session.commit()
+        return {
+            "run_id": run.id,
+            "status": run.status,
+            "questions": len(questions),
+            "sources": len(seen),
+            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+        }
+    except Exception as exc:  # noqa: BLE001 - 任何失败都要落终态
+        run.status = RunStatus.FAILED
+        run.error = str(exc)[:500]
+        session.add(
+            RunStep(run_id=run.id, seq=seq + 1, node="error", status="failed", error=str(exc)[:500])
+        )
+        await session.commit()
+        raise

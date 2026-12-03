@@ -1,0 +1,55 @@
+"""应用配置：一份 Settings 贯穿全应用。
+
+金额统一用「分」，预算按「每次运行」计算；模型与搜索都可替换，缺 key 时降级到 mock。
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=False
+    )
+
+    app_name: str = "deep-research-harness"
+    env: str = "dev"
+    api_prefix: str = "/api/v1"
+
+    database_url: str = "mysql+aiomysql://research:research@127.0.0.1:3320/research?charset=utf8mb4"
+    database_url_sync: str = (
+        "mysql+pymysql://research:research@127.0.0.1:3320/research?charset=utf8mb4"
+    )
+
+    search_provider: str = "mock"
+    searxng_base_url: str = "http://127.0.0.1:8888"
+
+    llm_base_url: str = "https://api.deepseek.com/v1"
+    llm_api_key: str = ""
+    llm_model: str = "deepseek-flash"
+    llm_timeout_seconds: int = 30
+
+    budget_max_steps: int = 24
+    budget_max_tokens: int = 200_000
+    budget_max_cost_cents: int = 500
+
+    sandbox_base_url: str = "http://127.0.0.1:8300"
+    sandbox_timeout_seconds: int = 10
+
+    checkpoint_path: str = "data/checkpoints.db"
+
+    @property
+    def is_dev(self) -> bool:
+        return self.env == "dev"
+
+    @property
+    def llm_enabled(self) -> bool:
+        return bool(self.llm_api_key)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
