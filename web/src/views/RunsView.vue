@@ -1,0 +1,72 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { useRouter } from "vue-router";
+import { runs, statusText, statusTone } from "../data";
+
+const router = useRouter();
+const filter = ref<"all" | "active" | "done">("all");
+
+const visible = computed(() => {
+  if (filter.value === "active") return runs.filter((r) => ["running", "planning", "queued", "waiting_approval"].includes(r.status));
+  if (filter.value === "done") return runs.filter((r) => ["completed", "failed", "cancelled"].includes(r.status));
+  return runs;
+});
+
+function open(id: string) {
+  router.push(`/runs/${id}`);
+}
+
+function pct(used: number, max: number) {
+  return Math.min(100, Math.round((used / max) * 100));
+}
+</script>
+
+<template>
+  <div class="page-head">
+    <div>
+      <h1>任务列表</h1>
+      <div class="sub">每个课题有预算上限；点开可看节点轨迹、证据与报告。</div>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" @click="filter = 'all'">刷新</button>
+      <button class="btn primary" @click="router.push('/runs/new')">新建任务</button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <a href="#" :class="{ 'router-link-active': filter === 'all' }" @click.prevent="filter = 'all'">全部 {{ runs.length }}</a>
+    <a href="#" :class="{ 'router-link-active': filter === 'active' }" @click.prevent="filter = 'active'">进行中</a>
+    <a href="#" :class="{ 'router-link-active': filter === 'done' }" @click.prevent="filter = 'done'">已结束</a>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>课题</th>
+          <th>状态</th>
+          <th class="num">步数</th>
+          <th class="num">预算消耗</th>
+          <th class="num">费用</th>
+          <th>更新</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="r in visible" :key="r.id" class="row" @click="open(r.id)">
+          <td>
+            <div style="font-weight: 500">{{ r.topic }}</div>
+            <div class="hint mono">{{ r.id }} · {{ r.sandbox ? "允许代码执行" : "仅检索" }}</div>
+          </td>
+          <td><span class="pill" :class="statusTone(r.status)"><i class="dot" />{{ statusText[r.status] }}</span></td>
+          <td class="num mono">{{ r.steps }} / {{ r.maxSteps }}</td>
+          <td class="num" style="min-width: 120px">
+            <div class="bar" :class="{ warn: pct(r.costCents, r.maxCostCents) > 80 }"><i :style="{ width: pct(r.costCents, r.maxCostCents) + '%' }" /></div>
+            <div class="hint mono">{{ pct(r.costCents, r.maxCostCents) }}%</div>
+          </td>
+          <td class="num mono">¥{{ (r.costCents / 100).toFixed(2) }}</td>
+          <td class="hint">{{ r.updatedAt }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</template>

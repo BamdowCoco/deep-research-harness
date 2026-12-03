@@ -1,0 +1,102 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import { useRouter } from "vue-router";
+
+const router = useRouter();
+const topic = ref("");
+const budget = ref("标准");
+const sandbox = ref(true);
+const provider = ref("searxng");
+const maxSteps = ref(24);
+const submitted = ref(false);
+
+const presets = [
+  { name: "轻量", steps: 12, cost: 120, desc: "3 个子问题，适合事实型" },
+  { name: "标准", steps: 24, cost: 500, desc: "4–5 个子问题，含引用校验" },
+  { name: "深度", steps: 40, cost: 1200, desc: "允许补搜两轮，耗时长" },
+];
+
+const picked = computed(() => presets.find((p) => p.name === budget.value) || presets[1]);
+
+function submit() {
+  if (!topic.value.trim()) return;
+  submitted.value = true;
+  setTimeout(() => router.push("/runs/r-2f91"), 500);
+}
+</script>
+
+<template>
+  <div class="page-head">
+    <div>
+      <h1>新建任务</h1>
+      <div class="sub">课题越具体，规划出的子问题越收敛；预算决定最多能跑多少步。</div>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" @click="router.push('/')">取消</button>
+      <button class="btn primary" :disabled="!topic.trim() || submitted" @click="submit">
+        {{ submitted ? "已创建…" : "创建并运行" }}
+      </button>
+    </div>
+  </div>
+
+  <div class="grid two">
+    <div class="card pad">
+      <div class="field">
+        <label>研究课题</label>
+        <textarea v-model="topic" placeholder="例如：2026 年向量数据库选型，比较 Qdrant、Milvus、pgvector 的成本与召回" />
+        <div class="hint" style="margin-top: 5px">写清对象、维度、时间范围；系统会拆成 3–5 个子问题。</div>
+      </div>
+
+      <div class="field">
+        <label>预算档位</label>
+        <div class="grid three" style="gap: 8px">
+          <button
+            v-for="p in presets"
+            :key="p.name"
+            class="card pad"
+            style="text-align: left; cursor: pointer"
+            :style="budget === p.name ? 'border-color:#4f46e5;background:#eef0ff' : ''"
+            @click="budget = p.name; maxSteps = p.steps"
+          >
+            <div style="font-weight: 600">{{ p.name }}</div>
+            <div class="hint">{{ p.steps }} 步 · ¥{{ (p.cost / 100).toFixed(2) }}</div>
+            <div class="hint" style="margin-top: 4px">{{ p.desc }}</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>检索来源</label>
+        <select v-model="provider">
+          <option value="searxng">SearXNG（自建，推荐）</option>
+          <option value="mock">Mock（离线调试）</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label style="display: flex; align-items: center; gap: 8px">
+          <input v-model="sandbox" type="checkbox" />
+          允许代码执行（统计与计算类任务）
+        </label>
+        <div class="hint">执行在无网络沙箱里，需要人工确认后才会运行。</div>
+      </div>
+    </div>
+
+    <aside class="card pad">
+      <div class="hint" style="letter-spacing: 0.08em">预计消耗</div>
+      <div class="mono" style="font-size: 28px; font-weight: 600; margin: 6px 0">¥{{ (picked.cost / 100).toFixed(2) }}</div>
+      <div class="hint">最多 {{ picked.steps }} 步 · 超预算自动降级</div>
+
+      <div style="margin-top: 16px" class="kv">
+        <span class="k">子问题</span><span>3–5 个</span>
+        <span class="k">引用校验</span><span>逐条核对</span>
+        <span class="k">代码执行</span><span>{{ sandbox ? "允许（需确认）" : "关闭" }}</span>
+        <span class="k">预计时长</span><span>{{ budget === "深度" ? "6–10 分钟" : "3–5 分钟" }}</span>
+      </div>
+
+      <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line)" class="hint">
+        创建后可在「运行详情」里实时看节点轨迹；随时可以取消，已完成的步骤不会浪费。
+      </div>
+    </aside>
+  </div>
+</template>
