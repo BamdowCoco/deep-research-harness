@@ -1,0 +1,8 @@
+#!/bin/sh
+# docs/ 是本地独立仓库，不能出现在推送内容里
+if git ls-tree -r --name-only HEAD | grep -q '^docs/'; then
+  echo "pre-push 拒绝：HEAD 中含 docs/ 文件。"
+  echo "docs/ 应作为本地独立仓库管理，见 docs/README.md"
+  exit 1
+fi
+exit 0
