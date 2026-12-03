@@ -30,6 +30,8 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 class CreateRunIn(BaseModel):
     topic: str = Field(min_length=2, max_length=500)
     max_steps: int | None = Field(default=None, ge=4, le=60)
+    max_tokens: int | None = Field(default=None, ge=1000, le=2_000_000)
+    max_cost_cents: int | None = Field(default=None, ge=1, le=100_000)
     allow_code: bool = False
 
 
@@ -40,7 +42,12 @@ def _serialize(run: Run) -> dict[str, Any]:
         "status": run.status,
         "steps": run.used_steps,
         "max_steps": run.budget_max_steps,
+        "allow_code": run.allow_code,
+        "tokens": run.used_tokens,
+        "max_tokens": run.budget_max_tokens,
         "cost_cents": run.used_cost_cents,
+        "max_cost_cents": run.budget_max_cost_cents,
+        "cancel_requested": run.cancel_requested,
         "error": run.error,
         "created_at": run.created_at.isoformat() if run.created_at else None,
     }
@@ -52,7 +59,12 @@ async def create_run(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     run = await run_service.create_run(
-        session, topic=payload.topic, max_steps=payload.max_steps, allow_code=payload.allow_code
+        session,
+        topic=payload.topic,
+        max_steps=payload.max_steps,
+        max_tokens=payload.max_tokens,
+        max_cost_cents=payload.max_cost_cents,
+        allow_code=payload.allow_code,
     )
     return _serialize(run)
 
@@ -60,6 +72,14 @@ async def create_run(
 @router.get("")
 async def list_runs(session: AsyncSession = Depends(get_session)) -> list[dict[str, Any]]:
     return [_serialize(run) for run in await run_service.list_runs(session)]
+
+
+@router.post("/{run_id}/cancel")
+async def cancel_run(
+    run_id: str, session: AsyncSession = Depends(get_session)
+) -> dict[str, Any]:
+    """请求取消：排队/待审批立即生效，运行中在下一个节点边界生效。"""
+    return _serialize(await run_service.request_cancel(session, run_id))
 
 
 @router.get("/{run_id}/evidence")
@@ -94,6 +114,8 @@ async def get_run(run_id: str, session: AsyncSession = Depends(get_session)) -> 
                 "node": s.node,
                 "status": s.status,
                 "latency_ms": s.latency_ms,
+                "tokens": s.tokens,
+                "cost_cents": s.cost_cents,
                 "output": s.output,
                 "error": s.error,
             }

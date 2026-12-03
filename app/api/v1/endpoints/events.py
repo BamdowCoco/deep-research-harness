@@ -29,7 +29,7 @@ from app.db.session import SessionLocal
 
 router = APIRouter(prefix="/runs", tags=["events"])
 
-_TERMINAL = {"completed", "failed", "cancelled"}
+_TERMINAL = {"completed", "failed", "cancelled", "budget_exhausted"}
 _MAX_IDLE_SECONDS = 300
 
 

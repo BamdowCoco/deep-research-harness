@@ -18,6 +18,7 @@ def test_rule_plan_falls_back_to_three_questions() -> None:
 
 
 async def test_plan_questions_without_key_uses_rules() -> None:
-    questions = await plan_questions("向量数据库选型")
+    questions, tokens = await plan_questions("向量数据库选型")
 
     assert questions == rule_plan("向量数据库选型")
+    assert tokens == 0  # 规则拆题不调模型，不花钱

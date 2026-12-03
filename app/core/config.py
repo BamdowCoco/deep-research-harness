@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     budget_max_steps: int = 24
     budget_max_tokens: int = 200_000
     budget_max_cost_cents: int = 500
+    # 每千 token 的价格（分），用于把 token 折算成成本；默认按 ¥2/百万 token 估。
+    llm_cents_per_1k_tokens: float = 0.2
 
     sandbox_mode: str = "local"  # local（调试）| docker（隔离）
     sandbox_image: str = "deep-research-sandbox:0.1"

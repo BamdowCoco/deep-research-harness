@@ -2,6 +2,8 @@
 
 有模型时让模型拆，失败或无 key 时用规则拆——规则版保证本地与 CI 可用，
 也让评测在没有模型的情况下可复现。
+
+拆题同时回报 token 用量：这是本流水线唯一真正调用模型的地方，预算要能算清账。
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import httpx
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.graph.budget import estimate_tokens
 
 logger = get_logger(__name__)
 
@@ -41,16 +44,16 @@ def rule_plan(topic: str) -> list[str]:
     ]
 
 
-async def llm_plan(topic: str) -> list[str] | None:
+async def llm_plan(topic: str) -> tuple[list[str] | None, int]:
     """让模型拆题。
 
     :param topic: 研究课题。
-    :return: 子问题列表；未配置 key、网络失败或 JSON 非法时返回 ``None``，
-        由调用方回退规则拆题。
+    :return: ``(子问题列表, token 用量)``；未配置 key、网络失败或 JSON 非法时返回
+        ``(None, 0)``，由调用方回退规则拆题。响应里带 ``usage`` 时用它，否则按文本估算。
     """
     settings = get_settings()
     if not settings.llm_enabled:
-        return None
+        return None, 0
     try:
         async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
             response = await client.post(
@@ -67,20 +70,26 @@ async def llm_plan(topic: str) -> list[str] | None:
                 },
             )
             response.raise_for_status()
-            content = response.json()["choices"][0]["message"]["content"]
+            payload: dict[str, Any] = response.json()
+        content = payload["choices"][0]["message"]["content"]
         data: dict[str, Any] = json.loads(content)
         questions = [str(q).strip() for q in data.get("questions", []) if str(q).strip()]
-        return questions[:5] or None
+        if not questions:
+            return None, 0
+        tokens = int((payload.get("usage") or {}).get("total_tokens") or 0)
+        return questions[:5], tokens or estimate_tokens(PROMPT, topic, content)
     except Exception as exc:  # noqa: BLE001 - 任何异常都回退规则
         logger.warning("planner.llm_failed", extra={"error": str(exc)})
-        return None
+        return None, 0
 
 
-async def plan_questions(topic: str) -> list[str]:
+async def plan_questions(topic: str) -> tuple[list[str], int]:
     """拆题入口：优先模型，失败回退规则。
 
     :param topic: 研究课题。
-    :return: 至少 3 个子问题；不会返回空列表。
+    :return: ``(子问题列表, token 用量)``；规则拆题时 token 为 0。不会返回空列表。
     """
-    planned = await llm_plan(topic)
-    return planned or rule_plan(topic)
+    planned, tokens = await llm_plan(topic)
+    if planned:
+        return planned, tokens
+    return rule_plan(topic), 0

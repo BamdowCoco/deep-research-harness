@@ -18,7 +18,8 @@ onMounted(async () => {
 });
 
 const PRIORITY: Record<string, number> = {
-  running: 0, planning: 1, queued: 2, waiting_approval: 3, completed: 8, failed: 9, cancelled: 9,
+  running: 0, planning: 1, queued: 2, waiting_approval: 3,
+  completed: 8, failed: 9, cancelled: 9, budget_exhausted: 8,
 };
 
 function byStatusThenTime(a: any, b: any) {
@@ -29,7 +30,7 @@ function byStatusThenTime(a: any, b: any) {
 const visible = computed(() => {
   const base = list.value.filter((r) => {
     if (filter.value === "active") return ["running", "planning", "queued", "waiting_approval"].includes(r.status);
-    if (filter.value === "done") return ["completed", "failed", "cancelled"].includes(r.status);
+    if (filter.value === "done") return ["completed", "failed", "cancelled", "budget_exhausted"].includes(r.status);
     return true;
   });
   return [...base].sort(byStatusThenTime);

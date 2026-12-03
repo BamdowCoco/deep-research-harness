@@ -1,0 +1,154 @@
+"""预算与取消守卫：在节点边界判断「还能不能往下走」。
+
+职责
+    - 把一次运行的已用花费（步数 / token / 金额）与上限对比，超限抛
+      :class:`BudgetExceeded`；
+    - 每一步从数据库回读 ``cancel_requested``，让 API 进程能叫停 worker 里正在跑的
+      那次运行；
+    - 提供 token 估算与单价换算，避免每个节点各算一套。
+
+为什么在节点边界检查
+    一次运行只有 6–8 个节点，一次边界检查的代价是一条 SELECT；换来的是「不会在
+    一个节点跑到一半才发现超支」。节点内部的循环（逐子问题检索）量很小，不做
+    细粒度计费。
+
+为什么单独查一次库，而不是复用 ORM 对象
+    ``session.get`` 命中身份映射缓存，另一个进程改的 ``cancel_requested`` 不会
+    反映到它上面；必须显式 SELECT 才看得到「别人喊停」。这也是取消能跨进程生效
+    的原因。
+
+边界
+    这里只做判断并抛异常，不改运行状态：终态由
+    :func:`app.services.runs.execute_run` 统一落库，保证「为什么停」只有一个出口。
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Run
+
+
+class BudgetExceeded(Exception):
+    """某项预算用尽。
+
+    :param limit: 触发的项名（``steps`` / ``tokens`` / ``cost_cents``），前端按它区分文案。
+    :param used: 已用量（步数项包含「下一个节点」的预占）。
+    :param cap: 该项上限。
+    """
+
+    def __init__(self, limit: str, used: int, cap: int) -> None:
+        super().__init__(f"预算用尽：{limit} {used}/{cap}")
+        self.limit = limit
+        self.used = used
+        self.cap = cap
+
+    def as_dict(self) -> dict[str, Any]:
+        """转成可落 ``run_steps.output`` 的结构。"""
+        return {"limit": self.limit, "used": self.used, "max": self.cap}
+
+
+class RunCancelled(Exception):
+    """运行被人工取消（API 置位 ``cancel_requested``），属于正常终态。"""
+
+
+@dataclass(frozen=True)
+class Usage:
+    """一次预算判断需要的全部数字，纯数据便于单测。"""
+
+    steps: int
+    tokens: int
+    cost_cents: int
+    max_steps: int
+    max_tokens: int
+    max_cost_cents: int
+    cancel_requested: bool
+
+
+_CJK = re.compile(r"[\u4e00-\u9fff]")
+
+
+def estimate_tokens(*texts: str) -> int:
+    """粗估文本占用的 token 数。
+
+    中文按「1 字 1 token」、其余按「4 字符 1 token」折算（含提示词与输出）。
+    不追求精确：有模型响应里的 ``usage`` 时以它为准，这里只用于兜底与预算判断。
+
+    :param texts: 参与估算的若干段文本。
+    :return: 估算出的 token 数，恒为非负。
+    """
+    total = 0
+    for text in texts:
+        cjk = len(_CJK.findall(text))
+        total += cjk + (len(text) - cjk) // 4
+    return total
+
+
+def tokens_to_cents(tokens: int, *, cents_per_1k: float) -> int:
+    """把 token 数换算成「分」。
+
+    向上取整：宁可多算一分，也不要让小数被截成 0 而失去成本感。
+
+    :param tokens: token 数。
+    :param cents_per_1k: 每千 token 的价格（分）。
+    :return: 金额（分）。
+    """
+    return math.ceil(tokens * cents_per_1k / 1000)
+
+
+def evaluate(usage: Usage, *, next_step_cost: int = 1) -> None:
+    """判断是否还能执行下一个节点。
+
+    :param usage: 预算快照。
+    :param next_step_cost: 下一个节点预计占用的步数，默认 1。
+    :raises RunCancelled: 已请求取消（优先级最高：取消不该被预算文案盖住）。
+    :raises BudgetExceeded: 任一项预算不足。
+    """
+    if usage.cancel_requested:
+        raise RunCancelled("运行已被取消")
+    if usage.steps + next_step_cost > usage.max_steps:
+        raise BudgetExceeded("steps", usage.steps + next_step_cost, usage.max_steps)
+    if usage.tokens >= usage.max_tokens:
+        raise BudgetExceeded("tokens", usage.tokens, usage.max_tokens)
+    if usage.cost_cents >= usage.max_cost_cents:
+        raise BudgetExceeded("cost_cents", usage.cost_cents, usage.max_cost_cents)
+
+
+async def snapshot(session: AsyncSession, run: Run) -> Usage:
+    """从数据库读一份最新的预算快照。
+
+    :param session: 数据库会话。
+    :param run: 当前运行（只用它的 id，其余字段以库里的为准）。
+    :return: :class:`Usage`。
+    """
+    row = (
+        await session.execute(
+            select(
+                Run.used_steps,
+                Run.used_tokens,
+                Run.used_cost_cents,
+                Run.budget_max_steps,
+                Run.budget_max_tokens,
+                Run.budget_max_cost_cents,
+                Run.cancel_requested,
+            ).where(Run.id == run.id)
+        )
+    ).one()
+    return Usage(*row)
+
+
+async def check(session: AsyncSession, run: Run) -> None:
+    """节点边界守卫：能继续就静默返回，否则抛异常。
+
+    :param session: 数据库会话。
+    :param run: 当前运行。
+    :raises RunCancelled: 已请求取消。
+    :raises BudgetExceeded: 预算不足。
+    """
+    evaluate(await snapshot(session, run))

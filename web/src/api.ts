@@ -10,7 +10,12 @@ export interface RunDto {
   status: string;
   steps: number;
   max_steps: number;
+  tokens: number;
+  max_tokens: number;
   cost_cents: number;
+  max_cost_cents: number;
+  cancel_requested: boolean;
+  allow_code: boolean;
   error: string | null;
   created_at: string | null;
 }
@@ -39,6 +44,7 @@ const LABEL: Record<string, string> = {
   queued: "排队中", planning: "规划中", running: "运行中",
   waiting_approval: "待确认", sources_ready: "来源就绪",
   completed: "已完成", failed: "失败", cancelled: "已取消",
+  budget_exhausted: "预算用尽",
 };
 
 export function statusLabel(status: string): string {
@@ -48,10 +54,17 @@ export function statusLabel(status: string): string {
 export function statusTone(status: string): string {
   if (status === "completed") return "ok";
   if (status === "failed") return "bad";
-  if (status === "waiting_approval") return "warn";
+  if (status === "waiting_approval" || status === "budget_exhausted") return "warn";
   if (status === "sources_ready") return "teal";
   if (status === "running" || status === "planning") return "run live";
   return "";
+}
+
+/** 运行是否已经结束：结束后不再订阅 SSE，也不允许再取消。 */
+export const TERMINAL_STATUSES = ["completed", "failed", "cancelled", "budget_exhausted"];
+
+export function isTerminal(status: string): boolean {
+  return TERMINAL_STATUSES.includes(status);
 }
 
 export async function listRuns(): Promise<RunDto[]> {
@@ -60,13 +73,65 @@ export async function listRuns(): Promise<RunDto[]> {
   return res.json();
 }
 
-export async function createRun(topic: string, maxSteps?: number, allowCode = false): Promise<RunDto> {
+export async function createRun(
+  topic: string,
+  maxSteps?: number,
+  allowCode = false,
+  maxCostCents?: number,
+): Promise<RunDto> {
   const res = await fetch(`${API}/runs`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ topic, max_steps: maxSteps, allow_code: allowCode }),
+    body: JSON.stringify({
+      topic,
+      max_steps: maxSteps,
+      allow_code: allowCode,
+      max_cost_cents: maxCostCents,
+    }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+/** 请求取消：排队/待审批立即生效，运行中在下一个节点边界生效。 */
+export async function cancelRun(id: string): Promise<RunDto> {
+  const res = await fetch(`${API}/runs/${id}/cancel`, { method: "POST" });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.message || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export interface ApprovalDto {
+  id: number;
+  run_id: string;
+  topic: string;
+  code: string;
+  created_at: string | null;
+}
+
+export async function listApprovals(): Promise<ApprovalDto[]> {
+  const res = await fetch(`${API}/approvals`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+/** 批准或拒绝一次代码执行；重复处理会返回 409。 */
+export async function decideApproval(
+  id: number,
+  approved: boolean,
+  approverId = "reviewer",
+): Promise<{ status: string; run_id: string }> {
+  const res = await fetch(`${API}/approvals/${id}/${approved ? "approve" : "reject"}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ approver_id: approverId }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.message || `HTTP ${res.status}`);
+  }
   return res.json();
 }
 
@@ -95,12 +160,13 @@ export function toRunRow(dto: RunDto) {
     status: dto.status,
     steps: dto.steps,
     maxSteps: dto.max_steps,
-    tokens: 0,
-    maxTokens: 200000,
+    tokens: dto.tokens,
+    maxTokens: dto.max_tokens,
     costCents: dto.cost_cents,
-    maxCostCents: 500,
+    maxCostCents: dto.max_cost_cents,
     updatedAt: dto.created_at ? new Date(dto.created_at).toLocaleString("zh-CN", { hour12: false }) : "—",
-    sandbox: false,
+    sandbox: dto.allow_code,
+    error: dto.error,
   };
 }
 export interface EvidenceDto {
