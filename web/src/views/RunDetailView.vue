@@ -7,9 +7,9 @@ const route = useRoute();
 const router = useRouter();
 const run = computed(() => runs.find((r) => r.id === route.params.id) || runs[0]);
 const selected = ref(steps[steps.length - 1]);
-const layout = ref<"split" | "stack">("split");
 const cancelled = ref(false);
 
+const reversedSteps = computed(() => [...steps].reverse());
 const totalCost = computed(() => steps.reduce((n, s) => n + s.costCents, 0));
 const pct = (used: number, max: number) => Math.min(100, Math.round((used / max) * 100));
 const runPct = computed(() => pct(run.value.costCents, run.value.maxCostCents));
@@ -32,10 +32,6 @@ function nodeTone(status: string) {
       </div>
     </div>
     <div class="actions">
-      <div class="seg">
-        <button :class="{ on: layout === 'split' }" @click="layout = 'split'">左右</button>
-        <button :class="{ on: layout === 'stack' }" @click="layout = 'stack'">上下</button>
-      </div>
       <button class="btn ghost" @click="router.push('/')">返回列表</button>
       <button class="btn danger" :disabled="run.status === 'completed' || cancelled" @click="cancelled = true">
         {{ cancelled ? "已请求取消" : "取消运行" }}
@@ -50,52 +46,50 @@ function nodeTone(status: string) {
     <RouterLink :to="`/runs/${run.id}/sandbox`">沙箱</RouterLink>
   </div>
 
-  <div class="grid" :class="layout === 'split' ? 'two' : 'stack'">
-    <div>
-      <div class="card pad" style="margin-bottom: 12px">
-        <div style="display: flex; gap: 24px; flex-wrap: wrap">
-          <div style="flex: 1; min-width: 180px">
-            <div class="hint">步数</div>
-            <div class="mono" style="font-size: 18px">{{ run.steps }} / {{ run.maxSteps }}</div>
-          </div>
-          <div style="flex: 1; min-width: 180px">
-            <div class="hint">token</div>
-            <div class="mono" style="font-size: 18px">{{ (run.tokens / 1000).toFixed(0) }}k / {{ (run.maxTokens / 1000).toFixed(0) }}k</div>
-          </div>
-          <div style="flex: 2; min-width: 220px">
-            <div class="hint">费用 ¥{{ (run.costCents / 100).toFixed(2) }} / ¥{{ (run.maxCostCents / 100).toFixed(2) }}</div>
-            <div class="bar" :class="{ warn: runPct > 80 }"><i :style="{ width: runPct + '%' }" /></div>
-          </div>
-        </div>
+  <div class="card pad" style="margin-bottom: 12px">
+    <div style="display: flex; gap: 24px; flex-wrap: wrap">
+      <div style="flex: 1; min-width: 180px">
+        <div class="hint">步数</div>
+        <div class="mono" style="font-size: 18px">{{ run.steps }} / {{ run.maxSteps }}</div>
       </div>
+      <div style="flex: 1; min-width: 180px">
+        <div class="hint">token</div>
+        <div class="mono" style="font-size: 18px">{{ (run.tokens / 1000).toFixed(0) }}k / {{ (run.maxTokens / 1000).toFixed(0) }}k</div>
+      </div>
+      <div style="flex: 2; min-width: 220px">
+        <div class="hint">费用 ¥{{ (run.costCents / 100).toFixed(2) }} / ¥{{ (run.maxCostCents / 100).toFixed(2) }}</div>
+        <div class="bar" :class="{ warn: runPct > 80 }"><i :style="{ width: runPct + '%' }" /></div>
+      </div>
+    </div>
+  </div>
 
-      <div class="card">
-        <div style="padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between">
-          <b style="font-size: 13px">节点轨迹</b>
-          <span class="hint">点一行看输入输出 · SSE 实时</span>
-        </div>
-        <table>
-          <thead>
-            <tr><th class="num">#</th><th>节点</th><th>状态</th><th class="num">耗时</th><th class="num">token</th><th>摘要</th></tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="s in steps"
-              :key="s.seq"
-              class="row"
-              :style="selected.seq === s.seq ? 'background:#f8faff' : ''"
-              @click="selected = s"
-            >
-              <td class="num mono">{{ s.seq }}</td>
-              <td class="mono">{{ s.node }}</td>
-              <td><span class="pill" :class="nodeTone(s.status)"><i class="dot" />{{ s.status === "ok" ? "完成" : s.status === "running" ? "运行中" : s.status === "waiting" ? "待确认" : "失败" }}</span></td>
-              <td class="num mono">{{ s.ms ? s.ms + "ms" : "—" }}</td>
-              <td class="num mono">{{ s.tokens || "—" }}</td>
-              <td class="small">{{ s.summary }}</td>
-            </tr>
-          </tbody>
-        </table>
+  <div class="grid two">
+    <div class="card">
+      <div style="padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between">
+        <b style="font-size: 13px">节点轨迹</b>
+        <span class="hint">最新在上 · 点一行看输入输出</span>
       </div>
+      <table>
+        <thead>
+          <tr><th class="num">#</th><th>节点</th><th>状态</th><th class="num">耗时</th><th class="num">token</th><th>摘要</th></tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="s in reversedSteps"
+            :key="s.seq"
+            class="row"
+            :style="selected.seq === s.seq ? 'background:#f8faff' : ''"
+            @click="selected = s"
+          >
+            <td class="num mono">{{ s.seq }}</td>
+            <td class="mono">{{ s.node }}</td>
+            <td><span class="pill" :class="nodeTone(s.status)"><i class="dot" />{{ s.status === "ok" ? "完成" : s.status === "running" ? "运行中" : s.status === "waiting" ? "待确认" : "失败" }}</span></td>
+            <td class="num mono">{{ s.ms ? s.ms + "ms" : "—" }}</td>
+            <td class="num mono">{{ s.tokens || "—" }}</td>
+            <td class="small">{{ s.summary }}</td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
     <aside class="card pad detail-pane">
