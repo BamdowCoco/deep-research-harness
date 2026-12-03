@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+
+# 配置与密钥
+.env
+.env.local
+
+# 前端
+web/node_modules/
+web/dist/
+web/.vite/
+
+# 运行产物
+data/
+evals/reports/
+*.log
+*.db
+*.sqlite3
+sandbox/workspace/
+
+# 系统
+.DS_Store
+Thumbs.db
