@@ -1,16 +1,64 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { runs, statusText, statusTone, steps } from "../data";
+import { getRun, statusLabel, statusTone } from "../api";
+import { runs as mockRuns, steps as mockSteps } from "../data";
 
 const route = useRoute();
 const router = useRouter();
-const run = computed(() => runs.find((r) => r.id === route.params.id) || runs[0]);
-const selected = ref(steps[steps.length - 1]);
-const cancelled = ref(false);
 
-const reversedSteps = computed(() => [...steps].reverse());
-const totalCost = computed(() => steps.reduce((n, s) => n + s.costCents, 0));
+const run = ref<any>(mockRuns.find((r) => r.id === route.params.id) || mockRuns[0]);
+const stepList = ref<any[]>(mockSteps as any[]);
+const selected = ref<any>(stepList.value[stepList.value.length - 1]);
+const cancelled = ref(false);
+const offline = ref(false);
+
+function summarize(output: any): string {
+  if (!output) return "";
+  if (output.questions && output.hits) {
+    return `${output.questions} 个子问题 · ${output.hits} 条命中 · 去重 ${output.unique}`;
+  }
+  if (output.questions) return `拆出 ${output.questions.length} 个子问题`;
+  return Object.keys(output).slice(0, 3).join(" / ");
+}
+
+onMounted(async () => {
+  try {
+    const dto: any = await getRun(String(route.params.id));
+    run.value = {
+      id: dto.id,
+      topic: dto.topic,
+      status: dto.status,
+      steps: dto.steps,
+      maxSteps: dto.max_steps,
+      tokens: 0,
+      maxTokens: 200000,
+      costCents: dto.cost_cents,
+      maxCostCents: 500,
+      updatedAt: dto.created_at
+        ? new Date(dto.created_at).toLocaleString("zh-CN", { hour12: false })
+        : "—",
+      sandbox: false,
+    };
+    stepList.value = (dto.steps_detail || []).map((s: any) => ({
+      seq: s.seq,
+      node: s.node,
+      status: s.status,
+      ms: s.latency_ms || 0,
+      tokens: 0,
+      costCents: 0,
+      summary: summarize(s.output),
+      input: "（后端暂未回传输入）",
+      output: s.output ? JSON.stringify(s.output, null, 2) : "",
+    }));
+    selected.value = stepList.value[stepList.value.length - 1] || selected.value;
+  } catch {
+    offline.value = true;
+  }
+});
+
+const reversedSteps = computed(() => [...stepList.value].reverse());
+const totalCost = computed(() => stepList.value.reduce((n, s) => n + s.costCents, 0));
 const pct = (used: number, max: number) => Math.min(100, Math.round((used / max) * 100));
 const runPct = computed(() => pct(run.value.costCents, run.value.maxCostCents));
 
@@ -28,7 +76,7 @@ function nodeTone(status: string) {
       <h1 style="font-size: 18px">{{ run.topic }}</h1>
       <div class="sub">
         <span class="mono">{{ run.id }}</span> · 更新 {{ run.updatedAt }} ·
-        <span class="pill" :class="statusTone(run.status)"><i class="dot" />{{ statusText[run.status] }}</span>
+        <span class="pill" :class="statusTone(run.status)"><i class="dot" />{{ statusLabel(run.status) }}</span>
       </div>
     </div>
     <div class="actions">
@@ -37,6 +85,10 @@ function nodeTone(status: string) {
         {{ cancelled ? "已请求取消" : "取消运行" }}
       </button>
     </div>
+  </div>
+
+  <div v-if="offline" class="card pad" style="border-color: #f0d5a6; background: #fdf4e3; margin-bottom: 12px">
+    <b style="color: #a15c07">接口未连接，当前显示演示数据</b>
   </div>
 
   <div class="tabs">

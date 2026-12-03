@@ -36,6 +36,14 @@ class MockSearch:
     """确定性 mock：同一个 query 永远返回同一组结果，便于评测复现。"""
 
     async def search(self, query: str, limit: int = 5) -> list[SearchHit]:
+        """返回确定性的 mock 命中。
+
+        URL 只用 ASCII 与 query 哈希，保证可以被 MySQL 索引、也能安全写日志。
+
+        :param query: 检索词。
+        :param limit: 最多返回条数，mock 内部截断到 3。
+        :return: 稳定的 ``SearchHit`` 列表。
+        """
         digest = hashlib.md5(query.encode("utf-8")).hexdigest()[:6]
         ascii_slug = re.sub(r"[^a-z0-9]+", "-", query.lower()).strip("-")[:20]
         slug = f"{ascii_slug}-{digest}" if ascii_slug else f"topic-{digest}"
@@ -54,6 +62,13 @@ class SearxngSearch:
         self.base_url = base_url.rstrip("/")
 
     async def search(self, query: str, limit: int = 5) -> list[SearchHit]:
+        """调用 SearXNG 的 JSON 接口。
+
+        :param query: 检索词。
+        :param limit: 最多返回条数。
+        :return: 解析后的命中列表；缺 ``url`` 的条目直接丢弃。
+        :raises httpx.HTTPError: 上游不可用时抛出，由调用方决定是否回退 mock。
+        """
         async with httpx.AsyncClient(timeout=15) as client:
             response = await client.get(
                 f"{self.base_url}/search",
@@ -78,6 +93,10 @@ class SearxngSearch:
 
 
 def get_search_provider() -> SearchProvider:
+    """按配置选搜索实现：``searxng`` 走 HTTP，其余一律 mock。
+
+    :return: 满足 ``SearchProvider`` 协议的实例。
+    """
     settings = get_settings()
     if settings.search_provider == "searxng":
         return SearxngSearch(settings.searxng_base_url)

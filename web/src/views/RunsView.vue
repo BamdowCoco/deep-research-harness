@@ -1,22 +1,33 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { runs, statusText, statusTone } from "../data";
+import { listRuns, statusLabel, statusTone, toRunRow } from "../api";
+import { runs as mockRuns } from "../data";
 
 const router = useRouter();
 const filter = ref<"all" | "active" | "done">("all");
+const list = ref<any[]>(mockRuns as any[]);
+const offline = ref(false);
+
+onMounted(async () => {
+  try {
+    list.value = (await listRuns()).map(toRunRow);
+  } catch {
+    offline.value = true;
+  }
+});
 
 const PRIORITY: Record<string, number> = {
   running: 0, planning: 1, queued: 2, waiting_approval: 3, completed: 8, failed: 9, cancelled: 9,
 };
 
-function byStatusThenTime(a: (typeof runs)[number], b: (typeof runs)[number]) {
+function byStatusThenTime(a: any, b: any) {
   const d = (PRIORITY[a.status] ?? 5) - (PRIORITY[b.status] ?? 5);
   return d !== 0 ? d : a.id < b.id ? 1 : -1;
 }
 
 const visible = computed(() => {
-  const base = runs.filter((r) => {
+  const base = list.value.filter((r) => {
     if (filter.value === "active") return ["running", "planning", "queued", "waiting_approval"].includes(r.status);
     if (filter.value === "done") return ["completed", "failed", "cancelled"].includes(r.status);
     return true;
@@ -45,8 +56,13 @@ function pct(used: number, max: number) {
     </div>
   </div>
 
+  <div v-if="offline" class="card pad" style="border-color: #f0d5a6; background: #fdf4e3; margin-bottom: 12px">
+    <b style="color: #a15c07">接口未连接，当前显示演示数据</b>
+    <div class="hint" style="margin-top: 4px">先启动 API 与 worker：uv run uvicorn app.main:app --port 8200</div>
+  </div>
+
   <div class="tabs">
-    <a href="#" :class="{ 'router-link-active': filter === 'all' }" @click.prevent="filter = 'all'">全部 {{ runs.length }}</a>
+    <a href="#" :class="{ 'router-link-active': filter === 'all' }" @click.prevent="filter = 'all'">全部 {{ list.length }}</a>
     <a href="#" :class="{ 'router-link-active': filter === 'active' }" @click.prevent="filter = 'active'">进行中</a>
     <a href="#" :class="{ 'router-link-active': filter === 'done' }" @click.prevent="filter = 'done'">已结束</a>
   </div>
@@ -69,7 +85,7 @@ function pct(used: number, max: number) {
             <div style="font-weight: 500">{{ r.topic }}</div>
             <div class="hint mono">{{ r.id }} · {{ r.sandbox ? "允许代码执行" : "仅检索" }}</div>
           </td>
-          <td><span class="pill" :class="statusTone(r.status)"><i class="dot" />{{ statusText[r.status] }}</span></td>
+          <td><span class="pill" :class="statusTone(r.status)"><i class="dot" />{{ statusLabel(r.status) }}</span></td>
           <td class="num mono">{{ r.steps }} / {{ r.maxSteps }}</td>
           <td class="num" style="min-width: 120px">
             <div class="bar" :class="{ warn: pct(r.costCents, r.maxCostCents) > 80 }"><i :style="{ width: pct(r.costCents, r.maxCostCents) + '%' }" /></div>

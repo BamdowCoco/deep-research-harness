@@ -23,7 +23,13 @@ PROMPT = """把研究课题拆成 3–5 个可检索的子问题，只输出 JSO
 
 
 def rule_plan(topic: str) -> list[str]:
-    """规则拆题：保证确定性，测试与无 key 场景用。"""
+    """规则拆题：保证确定性，测试与无 key 场景用。
+
+    能按逗号/分号切出 3 段以上就直接用；否则套用「结论 / 对比 / 风险」三问。
+
+    :param topic: 研究课题。
+    :return: 3–5 个互不重叠的子问题。
+    """
     base = topic.strip() or "未命名课题"
     parts = [p.strip() for p in re.split(r"[，,；;、]", base) if p.strip()]
     if len(parts) >= 3:
@@ -36,6 +42,12 @@ def rule_plan(topic: str) -> list[str]:
 
 
 async def llm_plan(topic: str) -> list[str] | None:
+    """让模型拆题。
+
+    :param topic: 研究课题。
+    :return: 子问题列表；未配置 key、网络失败或 JSON 非法时返回 ``None``，
+        由调用方回退规则拆题。
+    """
     settings = get_settings()
     if not settings.llm_enabled:
         return None
@@ -65,6 +77,10 @@ async def llm_plan(topic: str) -> list[str] | None:
 
 
 async def plan_questions(topic: str) -> list[str]:
-    """拆题入口：优先模型，失败回退规则。"""
+    """拆题入口：优先模型，失败回退规则。
+
+    :param topic: 研究课题。
+    :return: 至少 3 个子问题；不会返回空列表。
+    """
     planned = await llm_plan(topic)
     return planned or rule_plan(topic)

@@ -1,0 +1,72 @@
+"""租约：认领排队运行，崩溃后回收。
+
+职责
+    用 ``SELECT ... FOR UPDATE SKIP LOCKED`` 认领一条 ``queued`` 运行，写入
+    ``worker_id`` 与 ``locked_until``；进程崩溃后由回收逻辑把过期租约放回队列。
+
+为什么用租约而不是简单轮询
+    多个 worker 同时抢同一条任务会重复执行；行锁 + 租约让「谁在跑、跑到什么时候」
+    成为可查询的状态，崩溃后不需要人工介入。
+
+边界
+    租约只保证「不会被两个 worker 同时跑」；任务执行时间应小于租约时长。
+    长任务的心跳续租留到 W3，与预算/取消一起做。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Run, RunStatus
+
+
+async def recover_stale(session: AsyncSession, *, now: datetime | None = None) -> int:
+    """把租约过期的 ``running`` 运行放回队列。
+
+    :param session: 数据库会话。
+    :param now: 参考时间，默认当前本地时间。
+    :return: 回收条数。
+    """
+    current = now or datetime.now()
+    stmt = (
+        update(Run)
+        .where(
+            Run.status == RunStatus.RUNNING,
+            Run.locked_until.is_not(None),
+            Run.locked_until < current,
+        )
+        .values(status=RunStatus.QUEUED, worker_id=None, locked_until=None)
+    )
+    result = await session.execute(stmt)
+    await session.commit()
+    return int(result.rowcount or 0)
+
+
+async def claim(session: AsyncSession, worker_id: str, *, lease_seconds: int = 60) -> Run | None:
+    """认领一条排队运行。
+
+    :param session: 数据库会话。
+    :param worker_id: 当前 worker 标识。
+    :param lease_seconds: 租约时长。
+    :return: 认领到的运行；没有可认领任务时返回 ``None``。
+    """
+    stmt = (
+        select(Run)
+        .where(Run.status == RunStatus.QUEUED)
+        .order_by(Run.created_at)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    run = (await session.execute(stmt)).scalar_one_or_none()
+    if run is None:
+        return None
+
+    run.status = RunStatus.RUNNING
+    run.worker_id = worker_id
+    run.locked_until = datetime.now() + timedelta(seconds=lease_seconds)
+    await session.commit()
+    await session.refresh(run)
+    return run

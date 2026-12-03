@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
+import { createRun } from "../api";
 
 const router = useRouter();
 const topic = ref("");
@@ -18,10 +19,16 @@ const presets = [
 
 const picked = computed(() => presets.find((p) => p.name === budget.value) || presets[1]);
 
-function submit() {
+async function submit() {
   if (!topic.value.trim()) return;
   submitted.value = true;
-  setTimeout(() => router.push("/runs/r-2f91"), 500);
+  try {
+    const run = await createRun(topic.value.trim(), maxSteps.value);
+    router.push(`/runs/${run.id}`);
+  } catch {
+    // 后端未启动时退回演示任务，方便单独看前端
+    setTimeout(() => router.push("/runs/r-2f91"), 400);
+  }
 }
 </script>
 

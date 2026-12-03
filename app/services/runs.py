@@ -38,11 +38,24 @@ async def create_run(session: AsyncSession, *, topic: str, max_steps: int | None
 
 
 async def list_runs(session: AsyncSession, *, limit: int = 50) -> list[Run]:
+    """按创建时间倒序返回运行列表。
+
+    :param session: 数据库会话。
+    :param limit: 最多返回条数。
+    :return: ``Run`` 列表；空库返回空列表而不是 ``None``。
+    """
     stmt = select(Run).order_by(Run.created_at.desc()).limit(limit)
     return list((await session.execute(stmt)).scalars().all())
 
 
 async def get_run(session: AsyncSession, run_id: str) -> Run:
+    """按 id 取运行。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    :return: ``Run`` 实例。
+    :raises AppError: 不存在时抛 404。
+    """
     run = await session.get(Run, run_id)
     if run is None:
         raise AppError(ErrorCode.NOT_FOUND, "运行不存在", status_code=404)
@@ -50,11 +63,23 @@ async def get_run(session: AsyncSession, run_id: str) -> Run:
 
 
 async def get_run_steps(session: AsyncSession, run_id: str) -> list[RunStep]:
+    """按 ``seq`` 升序返回节点步骤。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    :return: 步骤列表；前端展示时通常自行倒序。
+    """
     stmt = select(RunStep).where(RunStep.run_id == run_id).order_by(RunStep.seq)
     return list((await session.execute(stmt)).scalars().all())
 
 
 async def get_run_sources(session: AsyncSession, run_id: str) -> list[Source]:
+    """返回本次运行已落库的来源。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    :return: 按插入顺序排列的来源列表。
+    """
     stmt = select(Source).where(Source.run_id == run_id).order_by(Source.id)
     return list((await session.execute(stmt)).scalars().all())
 
@@ -63,8 +88,10 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
     """执行 W1 链路：拆题 → 每个子问题检索 → 去重落 sources。
 
     :param session: 数据库会话。
-    :param run: 已创建的运行。
+    :param run: 已创建的运行，必须处于 ``queued`` 或 ``running``。
     :return: 汇总（子问题数、来源数、耗时）。
+    :raises Exception: 任一节点失败都会把运行置为 ``failed`` 后重新抛出，
+        保证失败不会留下「假运行中」的记录。
     """
     provider = get_search_provider()
     run.status = RunStatus.RUNNING

@@ -1,4 +1,16 @@
-"""FastAPI 入口：request_id、统一异常、路由。"""
+"""FastAPI 入口：request_id、统一异常与路由。
+
+职责
+    组装应用：中间件、异常处理、``/api/v1`` 路由。
+
+为什么
+    启动阶段不连库，健康检查与单测因此不依赖 MySQL；业务错误统一翻译成带
+    ``request_id`` 的 JSON，调用方拿稳定的 ``code``，而不是会随实现变化的堆栈。
+
+边界
+    - 只做 HTTP 层翻译，不写业务判断；
+    - ``request_id`` 缺失时生成，响应头回传，用于串联日志与 ``run_steps``。
+"""
 
 from __future__ import annotations
 
@@ -7,6 +19,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.v1.router import api_router
@@ -27,6 +40,12 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="深度研究流水线", version="0.1.0", lifespan=lifespan)
+
+# 工作台 dev server（5173）与本地调试需要跨域
+if settings.is_dev:
+    app.add_middleware(
+        CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
+    )
 
 
 @app.middleware("http")

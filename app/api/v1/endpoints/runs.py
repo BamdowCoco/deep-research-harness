@@ -1,4 +1,16 @@
-"""运行接口：创建即执行（W1 同步版），查询列表与详情。"""
+"""运行接口：创建、列表、详情。
+
+职责
+    把 HTTP 请求翻译成服务调用，返回运行与步骤/来源。
+
+为什么
+    W1 创建即同步执行，便于本地演示与测试；接入 worker 后这里只负责入队，
+    接口契约不变。这样前端可以先用同一套 API 开发。
+
+边界
+    参数校验在这里；预算、失败终态与落库在服务层。创建后只入队（``queued``），
+    由 worker 认领执行；这样 API 不会被长任务拖住。
+"""
 
 from __future__ import annotations
 
@@ -39,8 +51,7 @@ async def create_run(
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
     run = await run_service.create_run(session, topic=payload.topic, max_steps=payload.max_steps)
-    summary = await run_service.execute_run(session, run)
-    return {**_serialize(run), "summary": summary}
+    return _serialize(run)
 
 
 @router.get("")
