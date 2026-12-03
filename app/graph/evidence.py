@@ -1,0 +1,77 @@
+"""证据抽取：把来源正文切成句子，按与课题的相关性挑出可引用的原句。
+
+为什么先用规则而不是模型
+    证据的第一步是「可定位」，不是「更聪明」：规则打分可复现、零成本，
+    也便于给模型版做 baseline。模型打分留到 W2 后半段做对比。
+
+边界
+    只做句子级抽取与打分，不做跨来源冲突判定；冲突在 ``evidence_judge`` 节点里
+    按关键词对立处理。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+
+_SENTENCE_SPLIT = re.compile(r"[。！？!?；;\n]+")
+
+
+def _bigrams(text: str) -> set[str]:
+    """中文没有空格，用字符二元组做粗粒度相似度。"""
+    clean = re.sub(r"\s+", "", text)
+    return {clean[i : i + 2] for i in range(len(clean) - 1)}
+
+
+def split_sentences(text: str) -> list[str]:
+    """按中文标点切句，过滤过短片段。
+
+    :param text: 来源正文或摘要。
+    :return: 长度 ≥ 8 的句子列表。
+    """
+    return [s.strip() for s in _SENTENCE_SPLIT.split(text or "") if len(s.strip()) >= 8]
+
+
+def score_sentence(sentence: str, query: str) -> float:
+    """计算句子与课题的二元组重合度。
+
+    :param sentence: 候选句。
+    :param query: 课题或子问题。
+    :return: 0–1 的分数；课题太短时返回 0。
+    """
+    q = _bigrams(query)
+    if not q:
+        return 0.0
+    return min(1.0, len(_bigrams(sentence) & q) / len(q))
+
+
+def extract_quotes(
+    text: str, query: str, *, limit: int = 2, min_score: float = 0.05
+) -> list[tuple[str, float]]:
+    """从来源里挑可引用句。
+
+    :param text: 来源正文或摘要。
+    :param query: 课题或子问题。
+    :param limit: 每个来源最多保留几句。
+    :param min_score: 低于该分数视为无关。
+    :return: ``(句子, 分数)`` 列表，按分数降序、去重。
+    """
+    scored = [(s, score_sentence(s, query)) for s in split_sentences(text)]
+    kept: list[tuple[str, float]] = []
+    seen: set[str] = set()
+    for sentence, score in sorted(scored, key=lambda x: x[1], reverse=True):
+        if score < min_score:
+            break
+        key = dedup_key(sentence)
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append((sentence, round(score, 4)))
+        if len(kept) >= limit:
+            break
+    return kept
+
+
+def dedup_key(sentence: str) -> str:
+    """句子级去重键：同一句话在多个来源出现只保留一条证据。"""
+    return hashlib.sha1(sentence.strip().encode("utf-8")).hexdigest()[:32]

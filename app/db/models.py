@@ -34,6 +34,7 @@ class RunStatus:
     RUNNING = "running"
     WAITING_APPROVAL = "waiting_approval"
     SOURCES_READY = "sources_ready"
+    EVIDENCE_READY = "evidence_ready"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"

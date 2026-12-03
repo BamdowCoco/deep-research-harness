@@ -66,7 +66,7 @@ async def get_run(run_id: str, session: AsyncSession = Depends(get_session)) -> 
     sources = await run_service.get_run_sources(session, run_id)
     return {
         **_serialize(run),
-        "steps": [
+        "steps_detail": [
             {
                 "seq": s.seq,
                 "node": s.node,

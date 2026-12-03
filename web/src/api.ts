@@ -76,7 +76,7 @@ export async function getRun(id: string): Promise<RunDetailDto> {
   const data = await res.json();
   return {
     ...data,
-    steps_detail: (data.steps || []).map((s: Record<string, unknown>) => ({
+    steps_detail: (data.steps_detail || []).map((s: Record<string, unknown>) => ({
       seq: s.seq,
       node: s.node,
       status: s.status,

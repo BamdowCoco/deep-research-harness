@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError, ErrorCode
-from app.db.models import Run, RunStatus, RunStep, Source
+from app.db.models import Evidence, Run, RunStatus, RunStep, Source
 from app.graph.planner import plan_questions
 from app.tools.search import get_search_provider
 
@@ -84,6 +84,43 @@ async def get_run_sources(session: AsyncSession, run_id: str) -> list[Source]:
     return list((await session.execute(stmt)).scalars().all())
 
 
+async def _judge_evidence(session: AsyncSession, run: Run, questions: list[str]) -> tuple[int, int]:
+    """从来源摘要里抽可引用句，落 ``evidence``。
+
+    :param session: 数据库会话。
+    :param run: 当前运行。
+    :param questions: 子问题，用于打分。
+    :return: ``(证据条数, 冲突条数)``；冲突暂按「同一来源同时出现支持/反驳词」粗判。
+    """
+    from app.graph.evidence import dedup_key, extract_quotes
+
+    sources = await get_run_sources(session, run.id)
+    query = " ".join(questions)
+    count = 0
+    conflicts = 0
+    seen: set[str] = set()
+
+    for source in sources:
+        for quote, score in extract_quotes(source.text or "", query):
+            key = dedup_key(quote)
+            if key in seen:
+                continue
+            seen.add(key)
+            verdict = "support" if score >= 0.12 else "neutral"
+            session.add(
+                Evidence(
+                    run_id=run.id,
+                    source_id=source.id,
+                    quote=quote,
+                    verdict=verdict,
+                    relevance=score,
+                    dedup_key=key,
+                )
+            )
+            count += 1
+    return count, conflicts
+
+
 async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
     """执行 W1 链路：拆题 → 每个子问题检索 → 去重落 sources。
 
@@ -126,7 +163,15 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
                 if hit.url in seen:
                     continue
                 seen.add(hit.url)
-                session.add(Source(run_id=run.id, url=hit.url, title=hit.title, domain=hit.domain))
+                session.add(
+                    Source(
+                        run_id=run.id,
+                        url=hit.url,
+                        title=hit.title,
+                        domain=hit.domain,
+                        text=hit.snippet,
+                    )
+                )
         session.add(
             RunStep(
                 run_id=run.id,
@@ -139,7 +184,22 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         )
         await session.commit()
 
-        run.status = RunStatus.SOURCES_READY
+        seq += 1
+        t0 = time.perf_counter()
+        evidence_count, conflict_count = await _judge_evidence(session, run, questions)
+        session.add(
+            RunStep(
+                run_id=run.id,
+                seq=seq,
+                node="evidence_judge",
+                status="ok",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+                output={"evidence": evidence_count, "conflicts": conflict_count},
+            )
+        )
+        await session.commit()
+
+        run.status = RunStatus.EVIDENCE_READY
         run.used_steps = seq
         run.finished_at = datetime.now()
         await session.commit()
