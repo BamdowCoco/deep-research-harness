@@ -103,3 +103,43 @@ export function toRunRow(dto: RunDto) {
     sandbox: false,
   };
 }
+export interface EvidenceDto {
+  id: number;
+  quote: string;
+  verdict: string;
+  relevance: number;
+  source: { url: string; title: string; domain: string };
+}
+
+export async function getEvidence(id: string): Promise<EvidenceDto[]> {
+  const res = await fetch(`${API}/runs/${id}/evidence`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export interface ReportDto {
+  markdown: string;
+  citations: Array<{ n: number; quote: string; url: string; title: string; verified?: boolean }>;
+  verified_ratio: number;
+}
+
+export async function getReport(id: string): Promise<ReportDto> {
+  const res = await fetch(`${API}/runs/${id}/report`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+/** 订阅节点事件：返回取消函数，组件卸载时调用。 */
+export function openRunEvents(
+  id: string,
+  onStep: (payload: { seq: number; node: string; status: string }) => void,
+  onDone: (payload: { status: string }) => void,
+): () => void {
+  const source = new EventSource(`${API}/runs/${id}/events`);
+  source.addEventListener("step", (event: MessageEvent) => onStep(JSON.parse(event.data)));
+  source.addEventListener("done", (event: MessageEvent) => {
+    onDone(JSON.parse(event.data));
+    source.close();
+  });
+  return () => source.close();
+}

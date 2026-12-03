@@ -1,44 +1,100 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
+import { getReport, type ReportDto } from "../api";
 
 const route = useRoute();
 const runId = computed(() => route.params.id);
+const offline = ref(false);
+const report = ref<ReportDto | null>(null);
 
-const html = `
-<h2>结论</h2>
-<p>在 <b>3000 万向量以内、单团队运维</b> 的场景下，Qdrant 的综合成本最低 <span class="cite">[1]</span>；当规模超过 1 亿且需要多租户隔离时，Milvus 的分布式能力更合适 <span class="cite">[4]</span>。</p>
+const FALLBACK_MD = `## 结论
+在 **3000 万向量以内、单团队运维** 的场景下，Qdrant 的综合成本最低 [1]；规模超过 1 亿且需要多租户时，Milvus 更合适 [2]。
 
-<h3>成本</h3>
-<ul>
-  <li>自托管 Qdrant 的内存占用约为 Milvus 的 60% <span class="cite">[1]</span></li>
-  <li>pgvector 在 1000 万规模下 QPS ≈ 320（召回 0.95）<span class="cite">[2]</span></li>
-  <li>Milvus 托管版按 CU 计费，自托管成本主要是人力 <span class="cite">[3]</span></li>
-</ul>
+## 成本
+- 自托管 Qdrant 的内存占用约为 Milvus 的 60% [1]
+- pgvector 在 1000 万规模下 QPS ≈ 320（召回 0.95）[3]
 
-<h3>风险</h3>
-<p>单机 Qdrant 在 2 亿向量以上有延迟抖动 <span class="cite">[5]</span>，与 [1] 的结论存在冲突，需要结合规模判断。</p>
-`;
+## 风险
+- 单机 Qdrant 在 2 亿向量以上有延迟抖动 [4]`;
 
-const citations = [
-  { id: 1, text: "Qdrant vs Milvus: cost and performance", url: "https://example.com/qdrant-vs-milvus" },
-  { id: 2, text: "pgvector 0.8 benchmark", url: "https://example.org/pgvector-bench" },
-  { id: 3, text: "Vector DB pricing comparison 2026", url: "https://example.net/pricing" },
-  { id: 4, text: "Milvus architecture deep dive", url: "https://example.com/milvus-arch" },
-  { id: 5, text: "Qdrant single-node limits", url: "https://example.org/qdrant-limits" },
+const FALLBACK_CITATIONS = [
+  { n: 1, quote: "Qdrant 内存占用更低", url: "https://example.com/qdrant-vs-milvus", title: "Qdrant vs Milvus" },
+  { n: 2, quote: "Milvus 支持多租户隔离", url: "https://example.com/milvus-arch", title: "Milvus 架构" },
+  { n: 3, quote: "pgvector QPS ≈ 320", url: "https://example.org/pgvector-bench", title: "pgvector benchmark" },
+  { n: 4, quote: "单机 2 亿以上有抖动", url: "https://example.org/qdrant-limits", title: "Qdrant 单机限制" },
 ];
+
+onMounted(async () => {
+  try {
+    report.value = await getReport(String(runId.value));
+  } catch {
+    offline.value = true;
+    report.value = { markdown: FALLBACK_MD, citations: FALLBACK_CITATIONS, verified_ratio: 0.92 };
+  }
+});
+
+const citations = computed(() => report.value?.citations ?? []);
+const ratio = computed(() => Math.round((report.value?.verified_ratio ?? 0) * 100));
+
+function esc(text: string): string {
+  return text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
+}
+
+function inline(text: string): string {
+  return esc(text)
+    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+    .replace(/\[(\d+)\]/g, '<span class="cite">[$1]</span>');
+}
+
+/** 极简 Markdown：支持 #/##、列表、段落与引用角标，够报告展示。 */
+function mdToHtml(md: string): string {
+  const out: string[] = [];
+  let inList = false;
+  for (const raw of md.split("\n")) {
+    const line = raw.trim();
+    if (!line) {
+      if (inList) {
+        out.push("</ul>");
+        inList = false;
+      }
+      continue;
+    }
+    if (line.startsWith("## ")) {
+      out.push(`<h3>${inline(line.slice(3))}</h3>`);
+    } else if (line.startsWith("# ")) {
+      out.push(`<h2>${inline(line.slice(2))}</h2>`);
+    } else if (line.startsWith("- ")) {
+      if (!inList) {
+        out.push("<ul>");
+        inList = true;
+      }
+      out.push(`<li>${inline(line.slice(2))}</li>`);
+    } else {
+      out.push(`<p>${inline(line)}</p>`);
+    }
+  }
+  if (inList) out.push("</ul>");
+  return out.join("");
+}
+
+const rendered = computed(() => mdToHtml(report.value?.markdown ?? ""));
 </script>
 
 <template>
   <div class="page-head">
     <div>
       <h1 style="font-size: 18px">报告</h1>
-      <div class="sub">引用编号可点；校验通过 21 / 23 条，2 条待补搜。</div>
+      <div class="sub">引用编号可点；校验通过 {{ ratio }}%（{{ citations.length }} 条引用）。</div>
     </div>
     <div class="actions">
       <button class="btn ghost">导出 Markdown</button>
       <button class="btn primary">复制引用</button>
     </div>
+  </div>
+
+  <div v-if="offline" class="card pad" style="border-color: #f0d5a6; background: #fdf4e3; margin-bottom: 12px">
+    <b style="color: #a15c07">接口未连接，显示演示报告</b>
   </div>
 
   <div class="tabs">
@@ -49,26 +105,26 @@ const citations = [
   </div>
 
   <div class="grid two">
-    <article class="card pad report" v-html="html" />
+    <article class="card pad report" v-html="rendered" />
 
     <aside class="card pad">
       <div class="hint" style="letter-spacing: 0.08em">引用来源</div>
       <ol style="margin: 10px 0 0; padding-left: 18px; font-size: 12.5px">
-        <li v-for="c in citations" :key="c.id" style="margin-bottom: 8px">
-          <a :href="c.url" target="_blank" rel="noreferrer">{{ c.text }}</a>
+        <li v-for="c in citations" :key="c.n" style="margin-bottom: 8px">
+          <a :href="c.url" target="_blank" rel="noreferrer">{{ c.title || c.url }}</a>
         </li>
       </ol>
 
       <div style="margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line)" class="kv">
-        <span class="k">引用总数</span><span class="mono">23</span>
-        <span class="k">可核查</span><span class="mono">21</span>
-        <span class="k">冲突</span><span class="mono">1</span>
+        <span class="k">引用总数</span><span class="mono">{{ citations.length }}</span>
+        <span class="k">可核查率</span><span class="mono">{{ ratio }}%</span>
       </div>
     </aside>
   </div>
 </template>
 
 <style>
+.report { max-width: 44ch; }
 .report h2 { font-size: 18px; margin: 4px 0 10px; }
 .report h3 { font-size: 14px; margin: 20px 0 8px; }
 .report p, .report li { font-size: 13.5px; line-height: 1.85; }

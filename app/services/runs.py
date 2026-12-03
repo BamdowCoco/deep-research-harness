@@ -84,6 +84,35 @@ async def get_run_sources(session: AsyncSession, run_id: str) -> list[Source]:
     return list((await session.execute(stmt)).scalars().all())
 
 
+async def get_evidence(session: AsyncSession, run_id: str) -> list[dict[str, Any]]:
+    """返回某次运行的全部证据，附带来源信息。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    :return: 按相关度降序的证据列表；引用字段供前端证据板直接渲染。
+    """
+    from sqlalchemy import select as sa_select
+
+    rows = (
+        await session.execute(
+            sa_select(Evidence, Source)
+            .join(Source, Evidence.source_id == Source.id)
+            .where(Evidence.run_id == run_id)
+            .order_by(Evidence.relevance.desc())
+        )
+    ).all()
+    return [
+        {
+            "id": evidence.id,
+            "quote": evidence.quote,
+            "verdict": evidence.verdict,
+            "relevance": evidence.relevance,
+            "source": {"url": source.url, "title": source.title, "domain": source.domain},
+        }
+        for evidence, source in rows
+    ]
+
+
 async def get_report(session: AsyncSession, run_id: str) -> Report:
     """取某次运行生成的报告。
 

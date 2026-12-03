@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { getRun, statusLabel, statusTone } from "../api";
+import { getRun, openRunEvents, statusLabel, statusTone } from "../api";
 import { runs as mockRuns, steps as mockSteps } from "../data";
 
 const route = useRoute();
@@ -12,6 +12,10 @@ const stepList = ref<any[]>(mockSteps as any[]);
 const selected = ref<any>(stepList.value[stepList.value.length - 1]);
 const cancelled = ref(false);
 const offline = ref(false);
+const live = ref(false);
+let unsubscribe: (() => void) | null = null;
+
+
 
 function summarize(output: any): string {
   if (!output) return "";
@@ -52,10 +56,20 @@ onMounted(async () => {
       output: s.output ? JSON.stringify(s.output, null, 2) : "",
     }));
     selected.value = stepList.value[stepList.value.length - 1] || selected.value;
+    if (!["completed", "failed", "cancelled"].includes(run.value.status)) {
+      live.value = true;
+      unsubscribe = openRunEvents(
+        String(route.params.id),
+        () => {},
+        () => window.location.reload(),
+      );
+    }
   } catch {
     offline.value = true;
   }
 });
+
+onUnmounted(() => unsubscribe?.());
 
 const reversedSteps = computed(() => [...stepList.value].reverse());
 const totalCost = computed(() => stepList.value.reduce((n, s) => n + s.costCents, 0));
@@ -77,6 +91,7 @@ function nodeTone(status: string) {
       <div class="sub">
         <span class="mono">{{ run.id }}</span> · 更新 {{ run.updatedAt }} ·
         <span class="pill" :class="statusTone(run.status)"><i class="dot" />{{ statusLabel(run.status) }}</span>
+        <span v-if="live" class="pill run live"><i class="dot" />实时</span>
       </div>
     </div>
     <div class="actions">

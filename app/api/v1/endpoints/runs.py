@@ -59,6 +59,14 @@ async def list_runs(session: AsyncSession = Depends(get_session)) -> list[dict[s
     return [_serialize(run) for run in await run_service.list_runs(session)]
 
 
+@router.get("/{run_id}/evidence")
+async def get_evidence(
+    run_id: str, session: AsyncSession = Depends(get_session)
+) -> list[dict[str, Any]]:
+    """返回证据列表，供证据板渲染。"""
+    return await run_service.get_evidence(session, run_id)
+
+
 @router.get("/{run_id}/report")
 async def get_report(run_id: str, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     """返回报告正文、引用列表与可核查率。"""
