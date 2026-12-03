@@ -19,7 +19,9 @@ from app.graph.planner import plan_questions
 from app.tools.search import get_search_provider
 
 
-async def create_run(session: AsyncSession, *, topic: str, max_steps: int | None = None) -> Run:
+async def create_run(
+    session: AsyncSession, *, topic: str, max_steps: int | None = None, allow_code: bool = False
+) -> Run:
     """创建一次运行（排队态），预算取默认值。"""
     from app.core.config import get_settings
 
@@ -27,6 +29,7 @@ async def create_run(session: AsyncSession, *, topic: str, max_steps: int | None
     run = Run(
         topic=topic.strip(),
         status=RunStatus.QUEUED,
+        allow_code=allow_code,
         budget_max_steps=max_steps or settings.budget_max_steps,
         budget_max_tokens=settings.budget_max_tokens,
         budget_max_cost_cents=settings.budget_max_cost_cents,
@@ -336,6 +339,61 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
             )
         )
         await session.commit()
+
+        if run.allow_code:
+            seq += 1
+            t0 = time.perf_counter()
+            from app.db.models import Approval
+            from app.graph.approval import build_approval_graph
+            from app.graph.checkpoint import get_checkpointer
+            from app.services.approvals import build_compute_code
+
+            code = await build_compute_code(session, run.id)
+            graph = build_approval_graph(await get_checkpointer())
+            config = {"configurable": {"thread_id": f"run-{run.id}"}}
+            out = await graph.ainvoke({"run_id": run.id, "code": code}, config)
+
+            if "__interrupt__" in out:
+                session.add(
+                    Approval(
+                        run_id=run.id,
+                        thread_id=f"run-{run.id}",
+                        status="pending",
+                        code=code,
+                    )
+                )
+                session.add(
+                    RunStep(
+                        run_id=run.id,
+                        seq=seq,
+                        node="approval",
+                        status="waiting",
+                        latency_ms=int((time.perf_counter() - t0) * 1000),
+                        output={"code": code},
+                    )
+                )
+                run.status = RunStatus.WAITING_APPROVAL
+                run.used_steps = seq
+                await session.commit()
+                return {
+                    "run_id": run.id,
+                    "status": run.status,
+                    "questions": len(questions),
+                    "sources": len(seen),
+                    "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                }
+
+            session.add(
+                RunStep(
+                    run_id=run.id,
+                    seq=seq,
+                    node="sandbox",
+                    status="ok",
+                    latency_ms=int((time.perf_counter() - t0) * 1000),
+                    output=out.get("result"),
+                )
+            )
+            await session.commit()
 
         run.status = RunStatus.COMPLETED
         run.used_steps = seq

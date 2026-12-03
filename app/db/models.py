@@ -47,6 +47,7 @@ class Run(Base):
     topic: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(24), default=RunStatus.QUEUED, index=True)
 
+    allow_code: Mapped[bool] = mapped_column(default=False)
     budget_max_steps: Mapped[int] = mapped_column(Integer, default=24)
     budget_max_tokens: Mapped[int] = mapped_column(Integer, default=200_000)
     budget_max_cost_cents: Mapped[int] = mapped_column(Integer, default=500)
@@ -108,6 +109,22 @@ class Evidence(Base):
     relevance: Mapped[float] = mapped_column(Float, default=0.0)
     dedup_key: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class Approval(Base):
+    """代码执行前的人工确认；与 run 一一对应，最多一条待处理。"""
+
+    __tablename__ = "approvals"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    thread_id: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    code: Mapped[str] = mapped_column(Text)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    approver_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Report(Base):

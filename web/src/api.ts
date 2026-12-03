@@ -60,11 +60,11 @@ export async function listRuns(): Promise<RunDto[]> {
   return res.json();
 }
 
-export async function createRun(topic: string, maxSteps?: number): Promise<RunDto> {
+export async function createRun(topic: string, maxSteps?: number, allowCode = false): Promise<RunDto> {
   const res = await fetch(`${API}/runs`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ topic, max_steps: maxSteps }),
+    body: JSON.stringify({ topic, max_steps: maxSteps, allow_code: allowCode }),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();

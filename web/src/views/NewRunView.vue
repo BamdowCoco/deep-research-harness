@@ -23,7 +23,7 @@ async function submit() {
   if (!topic.value.trim()) return;
   submitted.value = true;
   try {
-    const run = await createRun(topic.value.trim(), maxSteps.value);
+    const run = await createRun(topic.value.trim(), maxSteps.value, sandbox.value);
     router.push(`/runs/${run.id}`);
   } catch {
     // 后端未启动时退回演示任务，方便单独看前端

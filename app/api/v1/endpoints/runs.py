@@ -30,6 +30,7 @@ router = APIRouter(prefix="/runs", tags=["runs"])
 class CreateRunIn(BaseModel):
     topic: str = Field(min_length=2, max_length=500)
     max_steps: int | None = Field(default=None, ge=4, le=60)
+    allow_code: bool = False
 
 
 def _serialize(run: Run) -> dict[str, Any]:
@@ -50,7 +51,9 @@ async def create_run(
     payload: CreateRunIn,
     session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    run = await run_service.create_run(session, topic=payload.topic, max_steps=payload.max_steps)
+    run = await run_service.create_run(
+        session, topic=payload.topic, max_steps=payload.max_steps, allow_code=payload.allow_code
+    )
     return _serialize(run)
 
 
