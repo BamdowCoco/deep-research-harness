@@ -15,6 +15,9 @@ web/node_modules/
 web/dist/
 web/.vite/
 
+# docs 只留在本地（独立 git 仓库），不进主仓库、不推送
+docs/
+
 # 运行产物
 data/
 evals/reports/
