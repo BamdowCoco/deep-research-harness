@@ -135,7 +135,7 @@ function inline(text: string, links: Map<number, string>): string {
     });
 }
 
-/** 极简 Markdown：支持 #/##、有序/无序列表、段落、链接与引用角标，够报告展示。 */
+/** 极简 Markdown：标题、有序/无序列表、表格、段落、链接与引用角标。 */
 function mdToHtml(md: string, links: Map<number, string>): string {
   const out: string[] = [];
   let list: "ul" | "ol" | null = null;
@@ -144,19 +144,50 @@ function mdToHtml(md: string, links: Map<number, string>): string {
     list = null;
   };
 
-  for (const raw of md.split("\n")) {
-    const line = raw.trim();
+  const lines = md.split("\n");
+  const isRow = (line: string) => line.trim().startsWith("|") && line.trim().endsWith("|");
+  const isSeparator = (line: string) => /^\|[\s:|-]+\|$/.test(line.trim());
+  const cellsOf = (line: string) =>
+    line.trim().slice(1, -1).split("|").map((c) => c.trim());
+
+  /** 表格：第一行当表头，中间的分隔行丢掉，其余是数据行。 */
+  const renderTable = (rows: string[]): string => {
+    const body = rows.filter((row) => !isSeparator(row)).map(cellsOf);
+    if (!body.length) return "";
+    const [head, ...rest] = body;
+    const th = head.map((c) => `<th>${inline(c, links)}</th>`).join("");
+    const trs = rest
+      .map((cells) => `<tr>${cells.map((c) => `<td>${inline(c, links)}</td>`).join("")}</tr>`)
+      .join("");
+    return `<table><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table>`;
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim();
     if (!line) {
       closeList();
       continue;
     }
+
+    if (isRow(line)) {
+      closeList();
+      const rows: string[] = [];
+      while (index < lines.length && isRow(lines[index].trim())) {
+        rows.push(lines[index].trim());
+        index += 1;
+      }
+      index -= 1;
+      out.push(renderTable(rows));
+      continue;
+    }
+
     if (line.startsWith("## ")) {
       closeList();
       out.push(`<h3>${inline(line.slice(3), links)}</h3>`);
     } else if (line.startsWith("# ")) {
       closeList();
       out.push(`<h2>${inline(line.slice(2), links)}</h2>`);
-    } else if (line.startsWith("- ")) {
+    } else if (line.startsWith("- ") || line.startsWith("* ")) {
       if (list !== "ul") {
         closeList();
         out.push("<ul>");
@@ -180,8 +211,8 @@ function mdToHtml(md: string, links: Map<number, string>): string {
 }
 
 /**
- * 正文只渲染结论与问题：「证据清单」是所有来源的逐条罗列，与侧栏重复，
- * 页面上统一在侧栏列一次。markdown 原文保持完整（导出/存档仍带来源）。
+ * 正文只渲染结论与问题：「证据清单」是所有来源的逐条罗列，与侧栏重复。
+ * markdown 原文保持完整（导出/存档仍带来源）。
  */
 const bodyMd = computed(() => {
   const md = report.value?.markdown ?? "";
@@ -259,7 +290,7 @@ const rendered = computed(() => {
 
 .report h2 { font-size: 18px; margin: 4px 0 10px; }
 .report h3 { font-size: 14px; margin: 20px 0 8px; }
-.report p, .report li { font-size: 13.5px; line-height: 1.85; }
+.report p, .report li { font-size: 14px; line-height: 1.9; }
 .report ul, .report ol { padding-left: 20px; margin: 8px 0; }
 .report li { margin-bottom: 6px; }
 
@@ -286,6 +317,10 @@ const rendered = computed(() => {
   margin-left: 2px;
 }
 .report a.cite:hover { background: #dfe3ff; }
+.report table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: 13px; }
+.report th, .report td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+.report th { background: #f7f8fc; font-weight: 600; }
+.report strong, .report b { font-weight: 600; color: var(--ink); }
 .report a.src { color: var(--indigo); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .report a.src:hover { color: var(--ink); }
 </style>

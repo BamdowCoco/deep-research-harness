@@ -20,9 +20,13 @@ from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
 from app.graph.budget import BudgetExceeded, RunCancelled, tokens_to_cents
 from app.graph.budget import check as check_budget
 from app.graph.planner import plan_questions
+from app.tools.fetch import fetch_texts
 from app.tools.search import get_search_provider
 
 logger = get_logger(__name__)
+
+#: 每次运行最多抓几篇正文：再多就慢，而且证据通常集中在头部几篇。
+_FETCH_LIMIT = 6
 
 _TERMINAL_STATUSES = {
     RunStatus.COMPLETED,
@@ -212,54 +216,65 @@ async def get_report(session: AsyncSession, run_id: str) -> Report:
     return report
 
 
-async def _judge_evidence(session: AsyncSession, run: Run, questions: list[str]) -> tuple[int, int]:
-    """从来源摘要里抽可引用句，落 ``evidence``。
+async def _judge_evidence(
+    session: AsyncSession, run: Run, questions: list[str]
+) -> tuple[int, int]:
+    """按子问题抽可引用句，落 ``evidence``。
+
+    做法：对每个子问题单独去所有来源里找句子。**不能把所有问题拼成一个串去打分**——
+    拼接后查询串的二元组几百个，单句重合率被摊薄到接近 0，最后留下的是「碰巧有几个字相同」
+    的句子，写出来的结论自然和问题无关。这是「答非所问」的第二层原因。
 
     :param session: 数据库会话。
     :param run: 当前运行。
-    :param questions: 子问题，用于打分。
-    :return: ``(证据条数, 冲突条数)``；冲突暂按「同一来源同时出现支持/反驳词」粗判。
+    :param questions: 子问题，逐条作为打分查询。
+    :return: ``(证据条数, 冲突条数)``；冲突仍是占位，恒为 0。
     """
     from app.graph.evidence import dedup_key, extract_quotes
 
     sources = await get_run_sources(session, run.id)
-    query = " ".join(questions)
     count = 0
     conflicts = 0
     seen: set[str] = set()
 
-    for source in sources:
-        for quote, score in extract_quotes(source.text or "", query):
-            key = dedup_key(quote)
-            if key in seen:
-                continue
-            seen.add(key)
-            verdict = "support" if score >= 0.12 else "neutral"
-            session.add(
-                Evidence(
-                    run_id=run.id,
-                    source_id=source.id,
-                    quote=quote,
-                    verdict=verdict,
-                    relevance=score,
-                    dedup_key=key,
+    for question in questions:
+        for source in sources:
+            for quote, score in extract_quotes(source.text or "", question, limit=1):
+                key = dedup_key(quote)
+                if key in seen:
+                    continue
+                seen.add(key)
+                session.add(
+                    Evidence(
+                        run_id=run.id,
+                        source_id=source.id,
+                        quote=quote,
+                        question=question[:300],
+                        verdict="support" if score >= 0.12 else "neutral",
+                        relevance=score,
+                        dedup_key=key,
+                    )
                 )
-            )
-            count += 1
+                count += 1
     return count, conflicts
 
 
 async def _write_report(
-    session: AsyncSession, run: Run, questions: list[str]
+    session: AsyncSession, run: Run, questions: list[str], llm: tuple[str, str, str] | None
 ) -> tuple[Report, list[dict[str, Any]], dict[int, str]]:
     """生成报告并落库（可核查率先置 0，由 verifier 回填）。
+
+    有模型时让模型按「研究问题」逐条作答、用给定编号引用；没有模型或调用失败时
+    退回规则版 ``build_report()``。两条路的产物结构一致，verifier 不需要区分。
 
     :param session: 数据库会话。
     :param run: 当前运行。
     :param questions: 子问题。
+    :param llm: 模型配置；``None`` 表示不调模型。
     :return: ``(report, citations, source_id -> 原文)``。
     """
     from app.graph.report import build_report
+    from app.graph.writer import llm_write_report
 
     rows = (
         await session.execute(
@@ -270,17 +285,53 @@ async def _write_report(
         )
     ).all()
 
+    # 按子问题分组编号：模型看到的是「这一条属于哪一问」，读者也能对得上
+    order = {question: index for index, question in enumerate(questions)}
+    ordered = sorted(
+        rows,
+        key=lambda pair: (order.get(pair[0].question or "", len(order)), -pair[0].relevance),
+    )
     evidences = [
         {
+            "n": index + 1,
             "quote": evidence.quote,
             "url": source.url,
             "title": source.title,
             "source_id": source.id,
             "relevance": evidence.relevance,
+            "question": evidence.question,
         }
-        for evidence, source in rows
+        for index, (evidence, source) in enumerate(ordered)
     ]
-    markdown, citations = build_report(topic=run.topic, questions=questions, evidences=evidences)
+
+    markdown = ""
+    citations: list[dict[str, Any]] = []
+    if llm is not None and evidences:
+        written = await llm_write_report(
+            topic=run.topic, questions=questions, evidences=evidences, llm=llm
+        )
+        if written is not None:
+            markdown, used = written
+            # 只保留正文真正引用到的证据；模型一条都没标时说不上「可核查」，按失败处理
+            chosen = [item for item in evidences if item["n"] in used] if used else []
+            if chosen:
+                citations = [
+                    {
+                        "n": item["n"],
+                        "quote": item["quote"],
+                        "url": item["url"],
+                        "title": item["title"],
+                        "source_id": item["source_id"],
+                    }
+                    for item in chosen
+                ]
+            else:
+                markdown = ""
+
+    if not markdown:
+        markdown, citations = build_report(
+            topic=run.topic, questions=questions, evidences=evidences
+        )
 
     report = Report(run_id=run.id, markdown=markdown, citations=citations, verified_ratio=0.0)
     session.add(report)
@@ -486,6 +537,9 @@ async def _stage_search(session: AsyncSession, run: Run, questions: list[str]) -
     t0 = time.perf_counter()
     seen: set[str] = {s.url for s in await get_run_sources(session, run.id)}
     before = len(seen)
+
+    # 先把命中攒起来：正文要挑一部分抓，不能边搜边写库（抓取是并发的）
+    pending: list[Any] = []
     hits_total = 0
     for question in questions:
         for hit in await provider.search(question, limit=5):
@@ -493,15 +547,25 @@ async def _stage_search(session: AsyncSession, run: Run, questions: list[str]) -
             if hit.url in seen:
                 continue
             seen.add(hit.url)
-            session.add(
-                Source(
-                    run_id=run.id,
-                    url=hit.url,
-                    title=hit.title,
-                    domain=hit.domain,
-                    text=hit.snippet,
-                )
+            pending.append(hit)
+
+    # 只抓前几条的正文：摘要当线索，正文才是证据来源；抓不到的退回摘要
+    targets = [hit.url for hit in pending[:_FETCH_LIMIT]]
+    fetched = await fetch_texts(targets)
+    fetched_ok = sum(1 for text in fetched.values() if text)
+
+    for hit in pending:
+        body = fetched.get(hit.url) or ""
+        session.add(
+            Source(
+                run_id=run.id,
+                url=hit.url,
+                title=hit.title,
+                domain=hit.domain,
+                text=body or hit.snippet,
             )
+        )
+
     session.add(
         RunStep(
             run_id=run.id,
@@ -513,6 +577,8 @@ async def _stage_search(session: AsyncSession, run: Run, questions: list[str]) -
                 "questions": len(questions),
                 "hits": hits_total,
                 "unique": len(seen) - before,
+                "fetched": fetched_ok,
+                "fetch_targets": len(targets),
             },
         )
     )
@@ -539,13 +605,15 @@ async def _stage_evidence(session: AsyncSession, run: Run, questions: list[str])
     await session.commit()
 
 
-async def _stage_writer(session: AsyncSession, run: Run, questions: list[str]) -> None:
-    """节点：按证据写带角标的报告。"""
+async def _stage_writer(
+    session: AsyncSession, run: Run, questions: list[str], llm: tuple[str, str, str] | None
+) -> None:
+    """节点：按证据写带角标的报告（模型优先，规则兜底）。"""
     await check_budget(session, run)
     seq = await _next_seq(session, run.id)
     run.used_steps = seq
     t0 = time.perf_counter()
-    _report, citations, _texts = await _write_report(session, run, questions)
+    _report, citations, _texts = await _write_report(session, run, questions, llm)
     session.add(
         RunStep(
             run_id=run.id,
@@ -626,7 +694,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
             await _stage_evidence(session, run, questions)
 
         if await _step_output(session, run.id, "writer") is None:
-            await _stage_writer(session, run, questions)
+            await _stage_writer(session, run, questions, llm)
 
         if await _step_output(session, run.id, "verifier") is None:
             await _stage_verifier(session, run)

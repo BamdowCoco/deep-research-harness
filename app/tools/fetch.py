@@ -1,0 +1,101 @@
+"""抓取正文：检索只给摘要，报告要引用原文。
+
+职责
+    - 给定若干 URL，取回 HTML 并用 trafilatura 抽正文；
+    - 失败、超时、抽不出来时返回空串，由调用方回退到摘要。
+
+为什么必须抓全文
+    SearXNG 返回的是几十字的 ``content``，只能当「这页讲什么」的线索。
+    证据需要的是**原文里的完整句子**；只拿摘要时，抽出来的「证据」必然是碎片，
+    报告最后只能拼出几句不相干的话——这是「答非所问」的第一层原因。
+
+边界
+    - 只做一次直连抓取，不处理 JS 渲染、不绕反爬；
+    - 并发上限默认 6，单个超时 8 秒，避免拖垮一个节点；
+    - 正文截断到 4000 字：够抽证据，又不至于把库和提示词撑爆。
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import httpx
+
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (compatible; deep-research-harness/0.1; "
+        "+https://github.com/) AppleWebKit/537.36"
+    ),
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+}
+_MAX_CHARS = 4000
+_DEFAULT_TIMEOUT = 8.0
+
+
+def _extract(html: str) -> str:
+    """从 HTML 里抽正文，失败返回空串。"""
+    try:
+        import trafilatura
+
+        text = trafilatura.extract(
+            html,
+            include_comments=False,
+            include_tables=True,
+            favor_recall=True,
+        )
+        return (text or "").strip()
+    except Exception as exc:  # noqa: BLE001 - 抽不出来就当没有，不让整条链路失败
+        logger.warning("fetch.extract_failed", extra={"error": str(exc)})
+        return ""
+
+
+async def fetch_one(client: httpx.AsyncClient, url: str) -> str:
+    """抓一个 URL 的正文。
+
+    :param client: 复用的异步 HTTP 客户端。
+    :param url: 目标地址。
+    :return: 正文；失败返回空串，不抛异常。
+    """
+    try:
+        response = await client.get(url, headers=_HEADERS, follow_redirects=True)
+        if response.status_code >= 400:
+            logger.info("fetch.http_error", extra={"url": url, "status": response.status_code})
+            return ""
+        content_type = response.headers.get("content-type", "")
+        if "html" not in content_type and "text" not in content_type:
+            return ""
+        return _extract(response.text)[:_MAX_CHARS]
+    except Exception as exc:  # noqa: BLE001 - 单页失败不影响其它页
+        logger.info("fetch.failed", extra={"url": url, "error": str(exc)})
+        return ""
+
+
+async def fetch_texts(
+    urls: list[str], *, concurrency: int = 6, timeout: float = _DEFAULT_TIMEOUT
+) -> dict[str, str]:
+    """并发抓多页正文。
+
+    :param urls: 目标地址列表（调用方负责去重与限量）。
+    :param concurrency: 并发上限。
+    :param timeout: 单请求超时（秒）。
+    :return: ``url -> 正文``；抓不到的条目值为空串。
+    """
+    if not urls:
+        return {}
+
+    semaphore = asyncio.Semaphore(concurrency)
+    results: dict[str, str] = {}
+
+    async with httpx.AsyncClient(timeout=timeout) as client:
+
+        async def worker(url: str) -> None:
+            async with semaphore:
+                results[url] = await fetch_one(client, url)
+
+        await asyncio.gather(*(worker(url) for url in urls))
+
+    return results

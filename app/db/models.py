@@ -115,6 +115,8 @@ class Evidence(Base):
     run_id: Mapped[str] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
     source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
     quote: Mapped[str] = mapped_column(Text)
+    #: 这条证据对应哪个子问题：写作时按问题组织，读者能看出「答的是哪一问」。
+    question: Mapped[str | None] = mapped_column(String(300), nullable=True)
     verdict: Mapped[str] = mapped_column(String(16), default="neutral")
     relevance: Mapped[float] = mapped_column(Float, default=0.0)
     dedup_key: Mapped[str] = mapped_column(String(64))
