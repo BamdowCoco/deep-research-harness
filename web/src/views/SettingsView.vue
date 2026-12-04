@@ -9,6 +9,8 @@ const testing = ref(false);
 const message = ref("");
 const error = ref("");
 const testResult = ref<TestResult | null>(null);
+const models = ref<string[]>([]);
+const pulling = ref(false);
 
 /** 表单只放「要提交的值」；密钥不回显，留空表示不修改。 */
 const form = ref({ provider: "", base_url: "", model: "", api_key: "" });
@@ -76,6 +78,34 @@ async function runTest() {
     error.value = e?.message || "测试失败";
   } finally {
     testing.value = false;
+  }
+}
+
+/**
+ * 拉取该厂商的可用模型：打的就是 ``{base_url}/models``，和「测试连接」同一件事，
+ * 只是把返回的模型名填进候选列表。拉不到就保留手填，不阻塞保存。
+ */
+async function pullModels() {
+  pulling.value = true;
+  testResult.value = null;
+  message.value = "";
+  error.value = "";
+  try {
+    const patch: Record<string, unknown> = { base_url: form.value.base_url, model: form.value.model };
+    if (form.value.api_key) patch.api_key = form.value.api_key;
+    const result = await testSettings(patch);
+    testResult.value = result;
+    models.value = result.models;
+    if (result.ok && result.models.length) {
+      message.value = `拉到 ${result.models.length} 个可用模型`;
+      if (!form.value.model) form.value.model = result.models[0];
+    } else if (result.ok) {
+      message.value = "接口可用，但没返回模型列表，请手动填写模型名";
+    }
+  } catch (e: any) {
+    error.value = e?.message || "拉取失败";
+  } finally {
+    pulling.value = false;
   }
 }
 
@@ -152,18 +182,28 @@ onMounted(load);
         <input v-model="form.base_url" placeholder="https://api.deepseek.com/v1" />
       </div>
 
-      <div class="grid two" style="gap: 12px">
-        <div class="field">
-          <label>模型</label>
-          <input v-model="form.model" placeholder="deepseek-chat" />
+      <div class="field">
+        <label>API Key</label>
+        <input
+          v-model="form.api_key"
+          type="password"
+          :placeholder="settings?.has_api_key ? `已保存 ${settings.api_key_masked}（留空不修改）` : 'sk-...'"
+        />
+      </div>
+
+      <div class="field">
+        <label>模型</label>
+        <div style="display: flex; gap: 8px">
+          <input v-model="form.model" list="model-options" placeholder="deepseek-chat" style="flex: 1" />
+          <button class="btn ghost" :disabled="pulling || !form.base_url" @click="pullModels">
+            {{ pulling ? "拉取中…" : "拉取模型" }}
+          </button>
         </div>
-        <div class="field">
-          <label>API Key</label>
-          <input
-            v-model="form.api_key"
-            type="password"
-            :placeholder="settings?.has_api_key ? `已保存 ${settings.api_key_masked}（留空不修改）` : 'sk-...'"
-          />
+        <datalist id="model-options">
+          <option v-for="m in models" :key="m" :value="m" />
+        </datalist>
+        <div class="hint" style="margin-top: 5px">
+          点「拉取模型」会顺带验证 key：能拉到就说明地址和密钥都对。拉不到也可以手填。
         </div>
       </div>
 
