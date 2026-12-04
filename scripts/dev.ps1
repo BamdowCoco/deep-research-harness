@@ -25,6 +25,7 @@ param(
     [string]$Command = 'start',
     [ValidateSet('all', 'api', 'worker', 'web')]
     [string]$Name = 'all',
+    [int]$Tail = 40,
     [switch]$WithDb
 )
 
@@ -95,6 +96,10 @@ function Start-Service($svc, [hashtable]$pids) {
     }
     $outLog = Join-Path $LogDir "$name.out.log"
     $errLog = Join-Path $LogDir "$name.err.log"
+    # Start-Process 的重定向会截断已有文件；先把它挪成 .prev.log，保留上一次的现场
+    foreach ($logPath in @($outLog, $errLog)) {
+        if (Test-Path $logPath) { Move-Item -Path $logPath -Destination "$logPath.prev" -Force }
+    }
     $proc = Start-Process -FilePath $exe.Source -ArgumentList $svc.Args -WorkingDirectory $svc.Dir `
         -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru -WindowStyle Hidden
     $pids[$name] = $proc.Id
@@ -169,7 +174,7 @@ function Invoke-Logs([string]$serviceName) {
         if (-not $paths) { Write-Host "没有找到 $serviceName 的日志" -ForegroundColor Yellow; return }
         Write-Host "跟随 $serviceName 的输出（Ctrl+C 退出）" -ForegroundColor DarkGray
         # 多个文件时 Get-Content 会自动加文件名前缀，stdout/stderr 一眼能分开
-        Get-Content -Path $paths -Wait -Tail 40
+        Get-Content -Path $paths -Wait -Tail $Tail
         return
     }
 
@@ -180,7 +185,7 @@ function Invoke-Logs([string]$serviceName) {
         if (-not $paths) { Write-Host '  （无日志）' -ForegroundColor DarkGray; continue }
         foreach ($path in $paths) {
             Write-Host ("--- {0} ---" -f (Split-Path $path -Leaf)) -ForegroundColor DarkGray
-            Get-Content -Path $path -Tail 20 -ErrorAction SilentlyContinue
+            Get-Content -Path $path -Tail $Tail -ErrorAction SilentlyContinue
         }
     }
     Write-Host ''
