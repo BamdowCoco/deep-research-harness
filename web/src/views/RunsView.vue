@@ -6,35 +6,52 @@ import { runs as mockRuns } from "../data";
 
 const router = useRouter();
 const filter = ref<"all" | "active" | "done">("all");
-const list = ref<any[]>(mockRuns as any[]);
+const list = ref<any[]>([]);
 const offline = ref(false);
+const loading = ref(false);
+const page = ref(0);
+const pageSize = 20;
+const total = ref(0);
 
-onMounted(async () => {
+/** 排序与筛选都在后端做：前端只负责翻页，避免「当前页再排一次」的错觉。 */
+async function load() {
+  loading.value = true;
   try {
-    list.value = (await listRuns()).map(toRunRow);
+    const data = await listRuns(pageSize, page.value * pageSize, filter.value);
+    list.value = data.items.map(toRunRow);
+    total.value = data.total;
   } catch {
     offline.value = true;
+    list.value = (mockRuns as any[]).slice(0, pageSize);
+    total.value = mockRuns.length;
+  } finally {
+    loading.value = false;
   }
-});
-
-const PRIORITY: Record<string, number> = {
-  running: 0, planning: 1, queued: 2, waiting_approval: 3,
-  completed: 8, failed: 9, cancelled: 9, budget_exhausted: 8,
-};
-
-function byStatusThenTime(a: any, b: any) {
-  const d = (PRIORITY[a.status] ?? 5) - (PRIORITY[b.status] ?? 5);
-  return d !== 0 ? d : a.id < b.id ? 1 : -1;
 }
 
-const visible = computed(() => {
-  const base = list.value.filter((r) => {
-    if (filter.value === "active") return ["running", "planning", "queued", "waiting_approval"].includes(r.status);
-    if (filter.value === "done") return ["completed", "failed", "cancelled", "budget_exhausted"].includes(r.status);
-    return true;
-  });
-  return [...base].sort(byStatusThenTime);
-});
+function setFilter(next: "all" | "active" | "done") {
+  if (filter.value === next) return;
+  filter.value = next;
+  page.value = 0;
+  load();
+}
+
+function prevPage() {
+  if (page.value === 0) return;
+  page.value -= 1;
+  load();
+}
+
+function nextPage() {
+  if (page.value + 1 >= pageCount.value) return;
+  page.value += 1;
+  load();
+}
+
+const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
+const visible = computed(() => list.value);
+
+onMounted(load);
 
 function open(id: string) {
   router.push(`/runs/${id}`);
@@ -63,9 +80,10 @@ function pct(used: number, max: number) {
   </div>
 
   <div class="tabs">
-    <a href="#" :class="{ 'router-link-active': filter === 'all' }" @click.prevent="filter = 'all'">全部 {{ list.length }}</a>
-    <a href="#" :class="{ 'router-link-active': filter === 'active' }" @click.prevent="filter = 'active'">进行中</a>
-    <a href="#" :class="{ 'router-link-active': filter === 'done' }" @click.prevent="filter = 'done'">已结束</a>
+    <a href="#" :class="{ 'router-link-active': filter === 'all' }" @click.prevent="setFilter('all')">全部</a>
+    <a href="#" :class="{ 'router-link-active': filter === 'active' }" @click.prevent="setFilter('active')">进行中</a>
+    <a href="#" :class="{ 'router-link-active': filter === 'done' }" @click.prevent="setFilter('done')">已结束</a>
+    <span class="hint" style="margin-left: auto; align-self: center">共 {{ total }} 条</span>
   </div>
 
   <div class="card">
@@ -95,7 +113,29 @@ function pct(used: number, max: number) {
           <td class="num mono">¥{{ (r.costCents / 100).toFixed(2) }}</td>
           <td class="hint">{{ r.updatedAt }}</td>
         </tr>
+        <tr v-if="!loading && !visible.length">
+          <td colspan="6" class="small" style="padding: 22px 14px; color: var(--muted)">
+            没有符合条件的任务。
+          </td>
+        </tr>
       </tbody>
     </table>
+
+    <div class="pager">
+      <span class="hint">
+        第 {{ page + 1 }} / {{ pageCount }} 页 · 每页 {{ pageSize }} 条
+      </span>
+      <div style="display: flex; gap: 8px">
+        <button class="btn ghost" :disabled="page === 0 || loading" @click="prevPage">上一页</button>
+        <button class="btn ghost" :disabled="page + 1 >= pageCount || loading" @click="nextPage">下一页</button>
+      </div>
+    </div>
   </div>
 </template>
+
+<style>
+.pager {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 14px; border-top: 1px solid var(--line);
+}
+</style>

@@ -44,23 +44,27 @@ def rule_plan(topic: str) -> list[str]:
     ]
 
 
-async def llm_plan(topic: str) -> tuple[list[str] | None, int]:
+async def llm_plan(
+    topic: str, llm: tuple[str, str, str] | None = None
+) -> tuple[list[str] | None, int]:
     """让模型拆题。
 
     :param topic: 研究课题。
-    :return: ``(子问题列表, token 用量)``；未配置 key、网络失败或 JSON 非法时返回
-        ``(None, 0)``，由调用方回退规则拆题。响应里带 ``usage`` 时用它，否则按文本估算。
+    :param llm: ``(base_url, api_key, model)``；``None`` 表示这次运行不调模型
+        （调试模式或未配置），直接返回 ``(None, 0)`` 由调用方走规则拆题。
+    :return: ``(子问题列表, token 用量)``；网络失败或 JSON 非法同样返回 ``(None, 0)``。
     """
     settings = get_settings()
-    if not settings.llm_enabled:
+    if llm is None:
         return None, 0
+    base_url, api_key, model = llm
     try:
         async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
             response = await client.post(
-                f"{settings.llm_base_url.rstrip('/')}/chat/completions",
-                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
                 json={
-                    "model": settings.llm_model,
+                    "model": model,
                     "temperature": 0,
                     "response_format": {"type": "json_object"},
                     "messages": [
@@ -83,13 +87,16 @@ async def llm_plan(topic: str) -> tuple[list[str] | None, int]:
         return None, 0
 
 
-async def plan_questions(topic: str) -> tuple[list[str], int]:
+async def plan_questions(
+    topic: str, llm: tuple[str, str, str] | None = None
+) -> tuple[list[str], int]:
     """拆题入口：优先模型，失败回退规则。
 
     :param topic: 研究课题。
+    :param llm: ``(base_url, api_key, model)``，为 ``None`` 时走规则拆题。
     :return: ``(子问题列表, token 用量)``；规则拆题时 token 为 0。不会返回空列表。
     """
-    planned, tokens = await llm_plan(topic)
+    planned, tokens = await llm_plan(topic, llm)
     if planned:
         return planned, tokens
     return rule_plan(topic), 0

@@ -1,9 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { createRun } from "../api";
+import { createRun, getSettings, NEEDS_SETUP } from "../api";
 
 const router = useRouter();
+const canRun = ref(true);
+const needsSetup = ref(false);
+const submitError = ref("");
+
+onMounted(async () => {
+  try {
+    const s = await getSettings();
+    canRun.value = s.can_run;
+  } catch {
+    canRun.value = true;
+  }
+});
 const topic = ref("");
 const budget = ref("标准");
 const sandbox = ref(true);
@@ -22,12 +34,18 @@ const picked = computed(() => presets.find((p) => p.name === budget.value) || pr
 async function submit() {
   if (!topic.value.trim()) return;
   submitted.value = true;
+  submitError.value = "";
   try {
     const run = await createRun(topic.value.trim(), maxSteps.value, sandbox.value);
     router.push(`/runs/${run.id}`);
-  } catch {
-    // 后端未启动时退回演示任务，方便单独看前端
-    setTimeout(() => router.push("/runs/r-2f91"), 400);
+  } catch (e: any) {
+    submitted.value = false;
+    if (e?.code === NEEDS_SETUP) {
+      needsSetup.value = true;
+      canRun.value = false;
+    } else {
+      submitError.value = e?.message || "创建失败";
+    }
   }
 }
 </script>
@@ -40,10 +58,30 @@ async function submit() {
     </div>
     <div class="actions">
       <button class="btn ghost" @click="router.push('/')">取消</button>
-      <button class="btn primary" :disabled="!topic.trim() || submitted" @click="submit">
+      <button class="btn primary" :disabled="!topic.trim() || submitted || !canRun" @click="submit">
         {{ submitted ? "已创建…" : "创建并运行" }}
       </button>
     </div>
+  </div>
+
+  <div
+    v-if="needsSetup || !canRun"
+    class="card pad"
+    style="border-color: #f0d5a6; background: #fdf4e3; margin-bottom: 12px; display: flex; justify-content: space-between; gap: 16px; align-items: center; flex-wrap: wrap"
+  >
+    <div>
+      <b style="color: #a15c07">还不能执行：没有可用的模型 API</b>
+      <div class="hint" style="margin-top: 4px; line-height: 1.7">
+        没有 key 时拆题会静默走规则版，报告看起来正常却不是你想要的效果。
+        先去设置页填一个厂商、测通连接；只想先跑通流程就打开「临时调试模式」。
+      </div>
+    </div>
+    <button class="btn primary" @click="router.push('/settings')">去设置</button>
+  </div>
+
+  <div v-if="submitError" class="card pad" style="border-color: #f2c3bf; background: #fdecea; margin-bottom: 12px">
+    <b style="color: #b42318">创建失败</b>
+    <div class="hint" style="margin-top: 4px">{{ submitError }}</div>
   </div>
 
   <div class="grid two">

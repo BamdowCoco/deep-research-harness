@@ -10,5 +10,6 @@ export const router = createRouter({
     { path: "/runs/:id/report", name: "report", component: () => import("./views/ReportView.vue"), meta: { title: "报告" } },
     { path: "/runs/:id/sandbox", name: "sandbox", component: () => import("./views/SandboxView.vue"), meta: { title: "沙箱记录" } },
     { path: "/evals", name: "evals", component: () => import("./views/EvalsView.vue"), meta: { title: "评测看板" } },
+    { path: "/settings", name: "settings", component: () => import("./views/SettingsView.vue"), meta: { title: "设置" } },
   ],
 });

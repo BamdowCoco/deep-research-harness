@@ -1,8 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import { getSettings } from "./api";
 
 const route = useRoute();
+const debugMode = ref(false);
+
+onMounted(async () => {
+  try {
+    debugMode.value = (await getSettings()).debug_mode;
+  } catch {
+    debugMode.value = false;
+  }
+});
 const title = computed(() => (route.meta.title as string) || "工作台");
 
 /** 当前任务：路由里有 id 就用它，否则回退到上次打开的那条。 */
@@ -39,6 +49,9 @@ const currentRunId = computed(() => lastRunId.value);
         <RouterLink to="/evals">
           <span class="ico">◫</span><span class="label">评测看板</span>
         </RouterLink>
+        <RouterLink to="/settings">
+          <span class="ico">⚙</span><span class="label">设置</span>
+        </RouterLink>
 
         <template v-if="currentRunId">
           <div class="group">当前任务</div>
@@ -67,7 +80,10 @@ const currentRunId = computed(() => lastRunId.value);
       <header class="topbar">
         <span class="crumb">工作台 / <b>{{ title }}</b></span>
         <span class="spacer" />
-        <span class="pill teal"><i class="dot" />本地环境</span>
+        <span v-if="debugMode" class="pill warn" title="未调用模型，拆题走规则、检索走 mock">
+          <i class="dot" />调试模式
+        </span>
+        <span class="pill teal env-pill"><i class="dot" />本地环境</span>
       </header>
       <main class="content">
         <RouterView />

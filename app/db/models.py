@@ -14,6 +14,7 @@ from typing import Any
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     DateTime,
     Float,
     ForeignKey,
@@ -45,6 +46,8 @@ class Run(Base):
     __tablename__ = "runs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    #: 自增序号：UUID 主键随机，排序与翻页需要一个稳定且随创建递增的键。
+    seq_no: Mapped[int] = mapped_column(BigInteger, autoincrement=True, unique=True)
     topic: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(24), default=RunStatus.QUEUED, index=True)
 
@@ -148,4 +151,34 @@ class Report(Base):
     verified_ratio: Mapped[float] = mapped_column(Float, default=0.0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.now, server_default=func.now()
+    )
+
+class AppSetting(Base):
+    """运行时配置：模型 API、检索源、调试模式。
+
+    为什么是单行表而不是环境变量
+        设置页要能改、能测、改完立刻生效；环境变量改一次要重启进程，演示和排障都不方便。
+        单行（``id=1``）足够：这是「这台部署怎么调」而不是「多租户各自的配置」。
+
+    为什么 API key 原样存库
+        本地私有化部署的前提就是这台机器的库只有自己人能看到；加密会把密钥管理
+        再引进来一层，收益不大。对外只返回掩码，接口不会回显完整 key。
+    """
+
+    __tablename__ = "app_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+
+    llm_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    llm_base_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    llm_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    llm_api_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    llm_verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    llm_verify_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    search_provider: Mapped[str] = mapped_column(String(16), default="mock")
+    debug_mode: Mapped[bool] = mapped_column(default=False)
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now
     )

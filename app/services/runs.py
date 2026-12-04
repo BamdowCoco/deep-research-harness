@@ -41,8 +41,23 @@ async def create_run(
     max_cost_cents: int | None = None,
     allow_code: bool = False,
 ) -> Run:
-    """创建一次运行（排队态），预算取默认值或调用方指定值。"""
+    """创建一次运行（排队态），预算取默认值或调用方指定值。
+
+    :raises AppError: 既没配模型、也没开调试模式时抛 ``LLM_NOT_CONFIGURED``——
+        没有 key 时拆题会静默回退规则版，跑出来的东西看着正常却「不是用户以为的」，
+        所以这里宁可明确拒绝。
+    """
     settings = get_settings()
+    from app.services.settings import get_row, is_llm_ready
+
+    row = await get_row(session)
+    if not row.debug_mode and not is_llm_ready(row):
+        raise AppError(
+            ErrorCode.LLM_NOT_CONFIGURED,
+            "尚未配置模型 API：请到设置页填写并测试连接，或打开临时调试模式",
+            status_code=409,
+            detail={"hint": "/settings"},
+        )
     run = Run(
         topic=topic.strip(),
         status=RunStatus.QUEUED,
@@ -55,6 +70,54 @@ async def create_run(
     await session.commit()
     await session.refresh(run)
     return run
+
+
+_ACTIVE_STATUSES = {
+    RunStatus.QUEUED,
+    RunStatus.PLANNING,
+    RunStatus.RUNNING,
+    RunStatus.WAITING_APPROVAL,
+}
+_DONE_STATUSES = {
+    RunStatus.COMPLETED,
+    RunStatus.FAILED,
+    RunStatus.CANCELLED,
+    RunStatus.BUDGET_EXHAUSTED,
+}
+
+
+async def list_runs_page(
+    session: AsyncSession,
+    *,
+    limit: int = 20,
+    offset: int = 0,
+    scope: str = "all",
+) -> tuple[list[Run], int]:
+    """按创建时间倒序分页返回运行。
+
+    排序用自增的 ``seq_no``：``created_at`` 只到秒，批量建的会撞在同一秒，
+    再按随机 UUID 兜底就会让翻页重复或漏行。
+
+    :param session: 数据库会话。
+    :param limit: 每页条数。
+    :param offset: 跳过条数。
+    :param scope: ``all`` / ``active``（未结束）/ ``done``（已结束）。
+    :return: ``(本页运行, 过滤后的总数)``。
+    """
+    from sqlalchemy import func
+
+    stmt = select(Run)
+    count_stmt = select(func.count()).select_from(Run)
+    if scope == "active":
+        stmt = stmt.where(Run.status.in_(_ACTIVE_STATUSES))
+        count_stmt = count_stmt.where(Run.status.in_(_ACTIVE_STATUSES))
+    elif scope == "done":
+        stmt = stmt.where(Run.status.in_(_DONE_STATUSES))
+        count_stmt = count_stmt.where(Run.status.in_(_DONE_STATUSES))
+
+    total = int((await session.execute(count_stmt)).scalar_one())
+    page = stmt.order_by(Run.seq_no.desc()).offset(offset).limit(limit)
+    return list((await session.execute(page)).scalars().all()), total
 
 
 async def list_runs(session: AsyncSession, *, limit: int = 50) -> list[Run]:
@@ -375,18 +438,21 @@ async def _has_pending_approval(session: AsyncSession, run_id: str) -> bool:
     return int(count) > 0
 
 
-async def _stage_planner(session: AsyncSession, run: Run) -> list[str]:
+async def _stage_planner(
+    session: AsyncSession, run: Run, llm: tuple[str, str, str] | None
+) -> list[str]:
     """节点：拆题，并记账 token 与费用。
 
     :param session: 数据库会话。
     :param run: 当前运行。
+    :param llm: 模型配置；``None`` 表示走规则拆题（调试模式或未配置）。
     :return: 子问题列表。
     """
     await check_budget(session, run)
     seq = await _next_seq(session, run.id)
     run.used_steps = seq
     t0 = time.perf_counter()
-    questions, tokens = await plan_questions(run.topic)
+    questions, tokens = await plan_questions(run.topic, llm)
     cost_cents = tokens_to_cents(tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens)
     run.used_tokens += tokens
     run.used_cost_cents += cost_cents
@@ -530,6 +596,9 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
     :raises Exception: 真正的执行失败会把运行置为 ``failed`` 后重新抛出，
         保证失败不会留下「假运行中」的记录；取消与超预算走正常返回，不算异常。
     """
+    from app.services.settings import resolve_llm
+
+    llm = await resolve_llm(session)
     questions: list[str] = []
     started = time.perf_counter()
     run.status = RunStatus.RUNNING
@@ -540,7 +609,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         # 续跑：已经成功过的节点直接跳过，并复用它的输出当下游输入。
         planner_out = await _step_output(session, run.id, "planner")
         if planner_out is None:
-            questions = await _stage_planner(session, run)
+            questions = await _stage_planner(session, run, llm)
         else:
             questions = [str(q) for q in planner_out.get("questions") or []]
             logger.info("run.resume", extra={"run_id": run.id, "skip": "planner"})

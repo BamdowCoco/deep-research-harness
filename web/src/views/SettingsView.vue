@@ -1,0 +1,250 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { getSettings, saveSettings, testSettings, type AppSettings, type TestResult } from "../api";
+
+const settings = ref<AppSettings | null>(null);
+const offline = ref(false);
+const saving = ref(false);
+const testing = ref(false);
+const message = ref("");
+const error = ref("");
+const testResult = ref<TestResult | null>(null);
+
+/** 表单只放「要提交的值」；密钥不回显，留空表示不修改。 */
+const form = ref({ provider: "", base_url: "", model: "", api_key: "" });
+
+const presets = computed(() => settings.value?.presets ?? []);
+const ready = computed(() => settings.value?.llm_ready ?? false);
+const debugMode = computed(() => settings.value?.debug_mode ?? false);
+
+function applyPreset(id: string) {
+  const preset = presets.value.find((p) => p.id === id);
+  if (!preset) return;
+  form.value.provider = preset.id;
+  form.value.base_url = preset.base_url;
+  form.value.model = preset.model;
+  error.value = "";
+}
+
+async function load() {
+  try {
+    const data = await getSettings();
+    settings.value = data;
+    form.value = {
+      provider: data.provider,
+      base_url: data.base_url,
+      model: data.model,
+      api_key: "",
+    };
+  } catch {
+    offline.value = true;
+  }
+}
+
+async function save() {
+  saving.value = true;
+  message.value = "";
+  error.value = "";
+  try {
+    const patch: Record<string, unknown> = {
+      provider: form.value.provider,
+      base_url: form.value.base_url,
+      model: form.value.model,
+    };
+    if (form.value.api_key) patch.api_key = form.value.api_key;
+    settings.value = await saveSettings(patch);
+    form.value.api_key = "";
+    message.value = "已保存";
+  } catch (e: any) {
+    error.value = e?.message || "保存失败";
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function runTest() {
+  testing.value = true;
+  testResult.value = null;
+  message.value = "";
+  error.value = "";
+  try {
+    const patch: Record<string, unknown> = { base_url: form.value.base_url, model: form.value.model };
+    if (form.value.api_key) patch.api_key = form.value.api_key;
+    testResult.value = await testSettings(patch);
+    if (testResult.value.ok) message.value = "连接可用";
+  } catch (e: any) {
+    error.value = e?.message || "测试失败";
+  } finally {
+    testing.value = false;
+  }
+}
+
+async function toggleDebug(value: boolean) {
+  try {
+    settings.value = await saveSettings({ debug_mode: value });
+    message.value = value ? "已打开调试模式：不再调用模型" : "已关闭调试模式";
+  } catch (e: any) {
+    error.value = e?.message || "切换失败";
+  }
+}
+
+const statusText = computed(() => {
+  if (debugMode.value) return "调试模式";
+  if (ready.value) return "已配置";
+  return "未配置";
+});
+
+const presetDocs = "https://github.com/bkywksj/ai-profile-docs";
+
+onMounted(load);
+</script>
+
+<template>
+  <div class="page-head">
+    <div>
+      <h1>设置</h1>
+      <div class="sub">模型 API、检索源与调试模式。没配好之前，任务会被拦住并提示来这里。</div>
+    </div>
+    <div class="actions">
+      <span class="pill" :class="debugMode ? 'warn' : ready ? 'ok' : 'bad'">
+        <i class="dot" />{{ statusText }}
+      </span>
+    </div>
+  </div>
+
+  <div v-if="offline" class="card pad" style="border-color: #f0d5a6; background: #fdf4e3; margin-bottom: 12px">
+    <b style="color: #a15c07">接口未连接</b>
+    <div class="hint" style="margin-top: 4px">先启动 API：uv run uvicorn app.main:app --port 8200</div>
+  </div>
+
+  <div v-if="message" class="card pad" style="border-color: #bfe3c8; background: #eefaf1; margin-bottom: 12px">
+    <b style="color: #067647">{{ message }}</b>
+  </div>
+  <div v-if="error" class="card pad" style="border-color: #f2c3bf; background: #fdecea; margin-bottom: 12px">
+    <b style="color: #b42318">{{ error }}</b>
+  </div>
+
+  <div class="grid two stretch">
+    <div class="card pad">
+      <div class="hint" style="letter-spacing: 0.08em">模型 API</div>
+
+      <div class="field" style="margin-top: 12px">
+        <label>厂商预设</label>
+        <div class="preset-grid">
+          <button
+            v-for="p in presets"
+            :key="p.id"
+            class="preset"
+            :class="{ active: form.provider === p.id }"
+            @click="applyPreset(p.id)"
+          >
+            <b>{{ p.name }}</b>
+            <span class="hint">{{ p.note }}</span>
+          </button>
+        </div>
+        <div class="hint" style="margin-top: 6px">
+          选预设只会填地址与默认模型，密钥仍需自己填。
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Base URL</label>
+        <input v-model="form.base_url" placeholder="https://api.deepseek.com/v1" />
+      </div>
+
+      <div class="grid two" style="gap: 12px">
+        <div class="field">
+          <label>模型</label>
+          <input v-model="form.model" placeholder="deepseek-chat" />
+        </div>
+        <div class="field">
+          <label>API Key</label>
+          <input
+            v-model="form.api_key"
+            type="password"
+            :placeholder="settings?.has_api_key ? `已保存 ${settings.api_key_masked}（留空不修改）` : 'sk-...'"
+          />
+        </div>
+      </div>
+
+      <div style="display: flex; gap: 8px; align-items: center; margin-top: 4px">
+        <button class="btn ghost" :disabled="testing || !form.base_url" @click="runTest">
+          {{ testing ? "测试中…" : "测试连接" }}
+        </button>
+        <button class="btn primary" :disabled="saving" @click="save">
+          {{ saving ? "保存中…" : "保存" }}
+        </button>
+        <span v-if="settings?.verified_at" class="hint">上次测通：{{ settings.verified_at.replace("T", " ") }}</span>
+      </div>
+
+      <div
+        v-if="testResult"
+        class="card pad"
+        style="margin-top: 12px"
+        :style="testResult.ok ? 'border-color:#bfe3c8;background:#eefaf1' : 'border-color:#f2c3bf;background:#fdecea'"
+      >
+        <b :style="testResult.ok ? 'color:#067647' : 'color:#b42318'">
+          {{ testResult.ok ? `连接可用（${testResult.latency_ms}ms）` : "连接失败" }}
+        </b>
+        <div v-if="testResult.error" class="hint mono" style="margin-top: 4px">{{ testResult.error }}</div>
+        <div v-if="testResult.models.length" class="hint" style="margin-top: 4px">
+          可用模型 {{ testResult.models.length }} 个：{{ testResult.models.slice(0, 4).join("、") }}…
+        </div>
+      </div>
+
+      <div class="hint" style="margin-top: 12px">
+        base_url 只写到版本段（多数是 <code>/v1</code>，智谱是 <code>/v4</code>）；来源见
+        <a :href="presetDocs" target="_blank" rel="noreferrer">ai-profile-docs</a>。
+      </div>
+    </div>
+
+    <aside class="card pad">
+      <div class="hint" style="letter-spacing: 0.08em">运行方式</div>
+
+      <div class="field" style="margin-top: 12px">
+        <label class="check">
+          <input type="checkbox" :checked="debugMode" @change="toggleDebug(($event.target as HTMLInputElement).checked)" />
+          <span class="box" />
+          <span>临时调试模式（不调用模型）</span>
+        </label>
+        <div class="hint" style="margin-top: 6px; line-height: 1.7">
+          打开后拆题走规则版、检索走本地 mock，不用任何 key 就能把流程跑通。
+          它只用于开发和演示，产出的报告不代表接入真实模型后的质量。
+        </div>
+      </div>
+
+      <div class="field">
+        <label>检索来源</label>
+        <select
+          :value="settings?.search_provider"
+          @change="saveSettings({ search_provider: ($event.target as HTMLSelectElement).value }).then((d) => (settings = d))"
+        >
+          <option value="mock">Mock（离线）</option>
+          <option value="searxng">SearXNG（自建）</option>
+        </select>
+        <div class="hint" style="margin-top: 6px">SearXNG 需要先起服务，否则检索会失败。</div>
+      </div>
+
+      <div class="hint" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); line-height: 1.75">
+        既没有配好模型、也没打开调试模式时，新建任务会被拒绝并提示回这一页——
+        避免「以为在用模型，其实在跑规则」。
+      </div>
+    </aside>
+  </div>
+</template>
+
+<style>
+.preset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.preset {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: #fff; cursor: pointer; text-align: left; font: inherit; color: var(--ink);
+}
+.preset:hover { border-color: #c7cbff; }
+.preset.active { border-color: var(--indigo); background: var(--indigo-soft); }
+.preset .hint { font-size: 12px; line-height: 1.45; }
+@media (max-width: 720px) {
+  .preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .preset .hint { display: none; }
+}
+</style>

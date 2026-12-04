@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,8 +80,23 @@ async def create_run(
 
 
 @router.get("")
-async def list_runs(session: AsyncSession = Depends(get_session)) -> list[dict[str, Any]]:
-    return [_serialize(run) for run in await run_service.list_runs(session)]
+async def list_runs(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    scope: str = Query(default="all", pattern="^(all|active|done)$"),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, Any]:
+    """分页返回运行：新创建的在前面，可按「进行中 / 已结束」筛选。"""
+    items, total = await run_service.list_runs_page(
+        session, limit=limit, offset=offset, scope=scope
+    )
+    return {
+        "items": [_serialize(run) for run in items],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "scope": scope,
+    }
 
 
 @router.post("/{run_id}/cancel")

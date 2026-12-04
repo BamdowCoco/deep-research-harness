@@ -68,8 +68,16 @@ export function isTerminal(status: string): boolean {
   return TERMINAL_STATUSES.includes(status);
 }
 
-export async function listRuns(): Promise<RunDto[]> {
-  const res = await fetch(`${API}/runs`);
+export interface RunPage {
+  items: RunDto[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+/** 分页取运行列表：新创建的在前面。 */
+export async function listRuns(limit = 20, offset = 0, scope = "all"): Promise<RunPage> {
+  const res = await fetch(`${API}/runs?limit=${limit}&offset=${offset}&scope=${scope}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
@@ -90,7 +98,12 @@ export async function createRun(
       max_cost_cents: maxCostCents,
     }),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const err = new Error(body.message || `HTTP ${res.status}`) as Error & { code?: string };
+    err.code = body.code;
+    throw err;
+  }
   return res.json();
 }
 
@@ -261,6 +274,72 @@ export interface EvalSuite {
   summary: EvalSummary;
   sandbox: SandboxStats;
 }
+
+export interface LlmPreset {
+  id: string;
+  name: string;
+  base_url: string;
+  model: string;
+  note: string;
+}
+
+export interface AppSettings {
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key_masked: string;
+  has_api_key: boolean;
+  verified_at: string | null;
+  verify_error: string | null;
+  search_provider: string;
+  debug_mode: boolean;
+  llm_ready: boolean;
+  can_run: boolean;
+  presets: LlmPreset[];
+  updated_at: string | null;
+}
+
+export interface TestResult {
+  ok: boolean;
+  latency_ms: number;
+  models: string[];
+  error: string | null;
+}
+
+export async function getSettings(): Promise<AppSettings> {
+  const res = await fetch(`${API}/settings`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+export async function saveSettings(patch: Record<string, unknown>): Promise<AppSettings> {
+  const res = await fetch(`${API}/settings`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.message || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function testSettings(patch: Record<string, unknown>): Promise<TestResult> {
+  const res = await fetch(`${API}/settings/test`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.message || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+/** 创建失败时是否因为没配模型（后端 409 LLM_NOT_CONFIGURED）。 */
+export const NEEDS_SETUP = "LLM_NOT_CONFIGURED";
 
 /** 最近一次评测集结果；没跑过时 available = false。 */
 export async function getEvalLatest(): Promise<EvalSuite> {
