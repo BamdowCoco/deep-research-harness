@@ -17,6 +17,9 @@ const form = ref({ provider: "", base_url: "", model: "", api_key: "" });
 
 const presets = computed(() => settings.value?.presets ?? []);
 const ready = computed(() => settings.value?.llm_ready ?? false);
+/** 填过 key（本次输入或已保存）才允许拉模型：没有 key 拉回来也是 401。 */
+const hasKey = computed(() => Boolean(form.value.api_key) || (settings.value?.has_api_key ?? false));
+const canPull = computed(() => Boolean(form.value.base_url) && hasKey.value);
 const debugMode = computed(() => settings.value?.debug_mode ?? false);
 
 function applyPreset(id: string) {
@@ -73,7 +76,10 @@ async function runTest() {
     const patch: Record<string, unknown> = { base_url: form.value.base_url, model: form.value.model };
     if (form.value.api_key) patch.api_key = form.value.api_key;
     testResult.value = await testSettings(patch);
-    if (testResult.value.ok) message.value = "连接可用";
+    if (testResult.value.ok) {
+      message.value = "连接可用";
+      models.value = testResult.value.models;
+    }
   } catch (e: any) {
     error.value = e?.message || "测试失败";
   } finally {
@@ -194,16 +200,24 @@ onMounted(load);
       <div class="field">
         <label>模型</label>
         <div style="display: flex; gap: 8px">
-          <input v-model="form.model" list="model-options" placeholder="deepseek-chat" style="flex: 1" />
-          <button class="btn ghost" :disabled="pulling || !form.base_url" @click="pullModels">
+          <select v-if="models.length" v-model="form.model" style="flex: 1">
+            <option v-if="form.model && !models.includes(form.model)" :value="form.model">
+              {{ form.model }}（当前值）
+            </option>
+            <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
+          </select>
+          <input v-else v-model="form.model" placeholder="deepseek-chat" style="flex: 1" />
+
+          <button class="btn ghost" :disabled="pulling || !canPull" @click="pullModels">
             {{ pulling ? "拉取中…" : "拉取模型" }}
           </button>
+          <button v-if="models.length" class="btn ghost" @click="models = []">手填</button>
         </div>
-        <datalist id="model-options">
-          <option v-for="m in models" :key="m" :value="m" />
-        </datalist>
         <div class="hint" style="margin-top: 5px">
-          点「拉取模型」会顺带验证 key：能拉到就说明地址和密钥都对。拉不到也可以手填。
+          拉取会顺带验证 key：能拉到说明地址与密钥都对；没有列表时可点「手填」输入模型名。
+        </div>
+        <div v-if="!canPull" class="hint" style="margin-top: 4px; color: var(--muted)">
+          先填 Base URL 与 API Key，才能拉取模型列表。
         </div>
       </div>
 
