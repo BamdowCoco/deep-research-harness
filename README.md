@@ -67,7 +67,8 @@ uv run python evals/run_eval.py        # 20 题跑批，结果写 evals/results/
 | POST | `/api/v1/runs` | 创建运行（课题、预算、是否允许代码执行） |
 | GET | `/api/v1/runs` | 列表（状态、步数、预算消耗） |
 | GET | `/api/v1/runs/{id}` | 详情：步骤轨迹 + 来源 |
-| POST | `/api/v1/runs/{id}/cancel` | 取消 |
+| POST | `/api/v1/runs/{id}/cancel` | 取消（排队/待审批立即生效，运行中在节点边界停） |
+| DELETE | `/api/v1/runs/{id}` | 删除运行及其步骤/来源/证据/报告/审批（进行中返回 409） |
 | GET | `/api/v1/runs/{id}/events` | SSE：节点事件流 |
 | GET | `/api/v1/runs/{id}/evidence` | 证据列表（引用句 + 相关度 + 来源） |
 | GET | `/api/v1/runs/{id}/report` | 报告 markdown + 引用 + 可核查率 |
