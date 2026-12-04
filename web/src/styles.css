@@ -135,6 +135,8 @@ tr.row-live > td:first-child { box-shadow: inset 2px 0 0 var(--indigo); }
 
 table { width: 100%; border-collapse: collapse; }
 input[type='checkbox'] { width: 24px; height: 24px; accent-color: var(--indigo); }
+/* 表格里的行选择框：24px 是给表单自定义方框留的，列表里明显过大 */
+table input[type='checkbox'] { width: 16px; height: 16px; margin: 0; vertical-align: middle; cursor: pointer; }
 .field label.check { position: relative; display: flex; align-items: center; gap: 10px; min-height: 24px; margin-bottom: 6px; cursor: pointer; }
 .field label.check input { position: absolute; left: 0; top: 50%; transform: translateY(-50%); width: 24px; height: 24px; margin: 0; opacity: 0; cursor: pointer; }
 .check .box { vertical-align: middle; width: 18px; height: 18px; border: 1.5px solid #c7ccd8; border-radius: 5px; background: #fff; display: inline-grid; place-items: center; flex: none; transition: background .12s, border-color .12s; }
