@@ -1,44 +1,135 @@
 # deep-research-harness
 
-**受控的深度研究流水线**：给一个课题，自动拆子问题、并发检索取证、判定证据、写出带编号引用的报告——每一步可回放、有预算、可断点续跑，代码执行跑在隔离沙箱里。
+**受控的深度研究流水线**：给一个课题，自动拆子问题、检索取证、判定证据、写出带编号引用的报告——每一步可回放、有预算、可断点续跑，代码执行跑在隔离沙箱里。
 
-> 不追求比通用 Agent 更聪明。通用 Agent（Claude Code、ChatGPT Deep Research）作为产品更强；
+> 不追求比通用 Agent 更聪明。Claude Code、ChatGPT Deep Research 作为产品更强；
 > 本项目解决的是它们给不了的三件事：**结论可溯源、成本可控、数据不出内网**。
 
 ## 和通用 Agent 的差别
 
-| 通用 Agent | 本项目 |
-|---|---|
-| 结论对不对靠人看 | 每条结论绑定原文引用，机械校验可核查率 |
-| 跑多久、花多少没上限 | 步数 / token / 金额预算，超限降级或终止 |
-| 过程黑盒 | 节点级 run_steps，输入输出、耗时、成本可回放 |
-| 数据要出内网 | SearXNG + 可换本地模型，离线可跑 |
-| 代码执行不透明 | 独立沙箱容器：无网络、只读根、限额、超时、白名单 |
+| | 通用 Agent | 本项目 |
+|---|---|---|
+| 结论 | 对不对靠人看 | 每条结论绑定原文引用，机械校验「引用句能否在来源里定位」 |
+| 成本 | 跑多久、花多少没上限 | 步数 / token / 金额三重预算，节点边界检查，超限停在原处 |
+| 过程 | 黑盒 | 节点级 `run_steps`：输入输出、耗时、token、成本均可回放 |
+| 部署 | 数据要出内网 | 默认 mock 检索，可换自托管 SearXNG 与本地模型，离线可跑 |
+| 执行 | 代码执行不透明 | 人工审批 + 沙箱容器：无网络、只读根、限额、超时、AST 白名单 |
 
-## 一句话技术栈
+## 架构
 
-FastAPI + LangGraph + MySQL + Redis（可选）+ SearXNG + Vue 3 + 独立沙箱容器。
+```
+课题
+ │
+ ├─ planner        拆 3–5 个子问题（有 key 走模型，无 key 走规则，可复现）
+ ├─ search         逐子问题检索 → 按 URL 去重落 sources
+ ├─ evidence_judge 抽可引用句，字符二元组打分，落 evidence
+ ├─ writer         按相关度取证据，生成带 [n] 角标的报告
+ ├─ verifier       逐条核对引用句是否真的在来源原文里 → verified_ratio
+ │
+ └─ 可选：approval（LangGraph interrupt，挂起等人工） → sandbox（隔离执行）
+        │
+        └─ 拒绝 → 记 skipped，报告照常交付
+```
 
-## 状态
+治理层贴着整条链路：
 
-**规划阶段**：仓库与设计文档已就绪，代码从 W1 开始。完整规划见 [docs/PLAN.md](docs/PLAN.md)。
+- **预算**：每个节点开跑前读一次快照，超限抛 `BudgetExceeded`，终态 `budget_exhausted`，已产出的报告保留（标 `degraded`）；
+- **取消**：`POST /runs/{id}/cancel`。排队/待审批的直接落终态并作废审批；运行中的只置标记，由 worker 在节点边界停；
+- **续跑**：worker 被杀后租约过期回收，`execute_run` 按 `run_steps` 跳过已完成节点，从断点接着跑；
+- **沙箱**：先过 AST 白名单，再进容器（`--network none`、只读根、非 root、256m/0.5cpu/64pids）。
+
+## 快速开始
 
 ```bash
-# 规划中的启动方式（W1 后才可用）
-cp .env.example .env
+# 1. 依赖与数据库
 uv sync
-docker compose up -d mysql searxng
+docker compose up -d mysql            # MySQL 8.4，映射到 3320
 uv run alembic upgrade head
-uv run uvicorn app.main:app --port 8200
-cd web && pnpm install && pnpm dev
+
+# 2. 后端（两个进程）
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8200
+uv run python -m app.worker.main       # 独立进程：认领任务、回收过期租约
+
+# 3. 前端
+cd web && npm install && npm run dev   # http://127.0.0.1:5173
+
+# 4. 评测（可选）
+uv run python evals/run_eval.py        # 20 题跑批，结果写 evals/results/
 ```
+
+配置全在 `.env`（见 `.env.example`）：`database_url`、`search_provider`（`mock` / `searxng`）、
+`llm_api_key`（不配则拆题走规则版）、`sandbox_mode`（`local` / `docker`）、三个预算上限。
+
+## 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/runs` | 创建运行（课题、预算、是否允许代码执行） |
+| GET | `/api/v1/runs` | 列表（状态、步数、预算消耗） |
+| GET | `/api/v1/runs/{id}` | 详情：步骤轨迹 + 来源 |
+| POST | `/api/v1/runs/{id}/cancel` | 取消 |
+| GET | `/api/v1/runs/{id}/events` | SSE：节点事件流 |
+| GET | `/api/v1/runs/{id}/evidence` | 证据列表（引用句 + 相关度 + 来源） |
+| GET | `/api/v1/runs/{id}/report` | 报告 markdown + 引用 + 可核查率 |
+| GET | `/api/v1/approvals` | 待处理审批列表 |
+| POST | `/api/v1/approvals/{id}/approve` | 批准（恢复图并执行沙箱） |
+| POST | `/api/v1/approvals/{id}/reject` | 拒绝（不执行，记 skipped） |
+| POST | `/api/v1/sandbox/execute` | 直接执行一段代码（调试用，仍走白名单与限额） |
+| GET | `/api/v1/evals/latest`, `/overview` | 评测快照 / 历史汇总 |
+
+## 评测
+
+20 题固定集（事实 7 / 对比 7 / 开放 6），每题有人工及格线（最少引用数）。
+
+| 指标 | 当前值 | 口径 |
+|---|---|---|
+| 完成率 | 20/20 | 跑到终态（`completed`）的比例 |
+| 可核查率 | 1.00 | 引用句能在对应来源原文里定位的比例，只统计完成的运行 |
+| 引用数 | 5.0 / 题 | 报告里 `[n]` 引用的平均条数 |
+| 达标率 | 100% | 引用数 ≥ 人工及格线的比例 |
+| P50 / P95 耗时 | 146ms / 165ms | 端到端 |
+| 成本 / token | 0 / 0 | 未配模型 key，拆题走规则版 |
+
+**这组数字现在衡量的是流水线是否跑通，不是回答质量。**
+mock 检索对每个课题都返回结构相同的来源，所以每题都是 5 条引用、100% 可核查；
+换成真实检索与模型后，同一套脚本可直接对比，数字才有区分度。
 
 ## 目录
 
 ```
-app/        FastAPI、LangGraph 图、工具、worker、沙箱客户端
-web/        Vue 3 工作台（任务、轨迹、证据、报告、评测）
-sandbox/    代码执行沙箱镜像与运行器
-evals/      20 个评测课题与报告
-docs/       规划与决策记录
+app/
+  api/v1/endpoints/   runs · events(SSE) · approvals · sandbox · evals · health
+  services/           runs（主链路 + 续跑 + 取消）· approvals · evals
+  graph/              planner · evidence · report · approval(interrupt 图) · budget · checkpoint
+  worker/             lease（SKIP LOCKED 认领 + 过期回收）· main（主循环）
+  db/                 models · session · base
+sandbox/              runner（AST 白名单 + 受限执行）· Dockerfile
+evals/                questions.json · run_eval.py · results/
+web/                  Vue 3 工作台：任务 · 轨迹 · 证据板 · 报告 · 沙箱 · 评测
+tests/                30 个单测（不含数据库依赖）
+docs/                 独立 git 仓库：方案、决策记录、学习笔记、设计稿
 ```
+
+## 质量
+
+```bash
+uv run pytest -q       # 30 passed
+uv run ruff check .    # clean
+```
+
+## 已知限制
+
+- **没有心跳续租**：租约靠「单次运行 < 60 秒」成立；接慢检索前必须补，否则会被回收重跑；
+- **只有审批子图是 LangGraph**：主链路是顺序节点，断点靠 `run_steps` 而不是图状态；
+- **冲突检测恒为 0**：`run_steps.conflicts` 目前只占位；
+- **可核查率不是正确率**：它只证明引用能在原文找到，不证明结论对；
+- **覆盖度还是代理指标**：用「引用数 ≥ 及格线」近似，没有逐子问题对齐。
+
+## 文档去哪了
+
+架构取舍、阶段决策与学习笔记在独立的 `docs/` 仓库（本仓库已 gitignore）：
+
+- `docs/方案/整体规划.md` — 阶段划分与目标
+- `docs/记录/决策记录.md` — 每个「为什么不选另一个」
+- `docs/学习/` — 按阶段编号的学习笔记（含面试问答与自测）
+- `docs/设计/项目路径图.html` — 系统路径与进度
