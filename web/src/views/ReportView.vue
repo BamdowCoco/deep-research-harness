@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
-import { getReport, type ReportDto } from "../api";
+import { getReport, getRun, type ReportDto } from "../api";
 
 const route = useRoute();
 const runId = computed(() => route.params.id);
@@ -9,6 +9,7 @@ const offline = ref(false);
 /** 运行存在但还没产出报告（例如排队中、取消在写作之前）。 */
 const missing = ref(false);
 const report = ref<ReportDto | null>(null);
+const topic = ref("");
 
 const FALLBACK_MD = `## 结论
 在 **3000 万向量以内、单团队运维** 的场景下，Qdrant 的综合成本最低 [1]；规模超过 1 亿且需要多租户时，Milvus 更合适 [2]。
@@ -28,6 +29,9 @@ const FALLBACK_CITATIONS = [
 ];
 
 onMounted(async () => {
+  getRun(String(runId.value))
+    .then((run) => (topic.value = run.topic))
+    .catch(() => (topic.value = ""));
   try {
     report.value = await getReport(String(runId.value));
   } catch (e: any) {
@@ -61,8 +65,10 @@ function flash(state: "done" | "fail") {
  * 页面为了不重复展示来源而省掉它，文件里要保留，读者脱离系统时也能追到出处。
  */
 function exportMarkdown() {
-  const md = report.value?.markdown ?? "";
-  if (!md) return;
+  const raw = report.value?.markdown ?? "";
+  if (!raw) return;
+  // 老报告没有首行标题，导出时补上，保证文件自带报告标题
+  const md = raw.startsWith("# ") ? raw : `# ${topic.value || "报告"}\n\n${raw}`;
   const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -222,7 +228,9 @@ function mdToHtml(md: string, links: Map<number, string>): string {
  * markdown 原文保持完整（导出/存档仍带来源）。
  */
 const bodyMd = computed(() => {
-  const md = report.value?.markdown ?? "";
+  let md = report.value?.markdown ?? "";
+  // 首行的「# 课题」由页面标题承担，正文里不再重复
+  md = md.replace(/^\s*#\s+.*\n+/, "");
   const cut = md.indexOf("## 证据清单");
   return cut >= 0 ? md.slice(0, cut) : md;
 });
@@ -237,7 +245,7 @@ const rendered = computed(() => {
 <template>
   <div class="page-head">
     <div>
-      <h1 style="font-size: 18px">报告</h1>
+      <h1 style="font-size: 18px">{{ topic || "报告" }}</h1>
       <div class="sub">引用编号可点；校验通过 {{ ratio }}%（{{ citations.length }} 条引用）。</div>
     </div>
     <div class="actions">

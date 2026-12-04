@@ -335,6 +335,10 @@ async def _write_report(
             topic=run.topic, questions=questions, evidences=evidences
         )
 
+    # 报告产物自带标题：导出的 markdown 与页面共用同一份内容，标题不该只存在于页面外壳
+    if not markdown.lstrip().startswith("# "):
+        markdown = f"# {run.topic}\n\n" + markdown.lstrip()
+
     report = Report(run_id=run.id, markdown=markdown, citations=citations, verified_ratio=0.0)
     session.add(report)
     await session.commit()
