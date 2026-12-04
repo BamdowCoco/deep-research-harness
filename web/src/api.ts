@@ -61,6 +61,33 @@ export function statusTone(status: string): string {
   return "";
 }
 
+/** 步骤状态 → 文案。未知状态原样显示——硬套成「失败」会把「已批准」标红。 */
+const STEP_LABEL: Record<string, string> = {
+  ok: "完成",
+  running: "运行中",
+  waiting: "待确认",
+  approved: "已批准",
+  rejected: "已拒绝",
+  skipped: "已跳过",
+  cancelled: "已取消",
+  failed: "失败",
+  budget_exhausted: "预算用尽",
+};
+
+export function stepLabel(status: string): string {
+  return STEP_LABEL[status] || status;
+}
+
+/** 步骤状态 → 配色：绿=正常结束，琥珀=待处理/被跳过，红=失败。 */
+export function stepTone(status: string): string {
+  if (status === "ok" || status === "approved") return "ok";
+  if (status === "running") return "run live";
+  if (status === "waiting" || status === "skipped" || status === "budget_exhausted" || status === "rejected")
+    return "warn";
+  if (status === "failed") return "bad";
+  return "";
+}
+
 /** 运行是否已经结束：结束后不再订阅 SSE，也不允许再取消。 */
 export const TERMINAL_STATUSES = ["completed", "failed", "cancelled", "budget_exhausted"];
 

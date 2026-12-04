@@ -7,6 +7,8 @@ import {
   listApprovals,
   statusLabel,
   statusTone,
+  stepLabel,
+  stepTone,
   type ApprovalDto,
 } from "../api";
 
@@ -51,22 +53,9 @@ const stdoutText = computed(() => {
   return JSON.stringify(out, null, 2);
 });
 
-function tone(status: string) {
-  if (status === "ok" || status === "approved") return "ok";
-  if (status === "waiting" || status === "skipped") return "warn";
-  if (status === "rejected" || status === "failed") return "bad";
-  return "";
-}
-
-function label(status: string) {
-  if (status === "ok") return "已执行";
-  if (status === "waiting") return "待确认";
-  if (status === "approved") return "已批准";
-  if (status === "rejected") return "已拒绝";
-  if (status === "skipped") return "已跳过";
-  if (status === "failed") return "失败";
-  return status;
-}
+// 状态文案与配色统一来自 api.ts
+const tone = stepTone;
+const label = stepLabel;
 
 function describe(s: any): string {
   const out = s.output || {};

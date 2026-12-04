@@ -10,6 +10,8 @@ import {
   openRunEvents,
   statusLabel,
   statusTone,
+  stepLabel,
+  stepTone,
   type ApprovalDto,
 } from "../api";
 import { runs as mockRuns, steps as mockSteps } from "../data";
@@ -172,24 +174,7 @@ const pct = (used: number, max: number) => (max > 0 ? Math.min(100, Math.round((
 const runPct = computed(() => pct(run.value.costCents, run.value.maxCostCents));
 const canCancel = computed(() => !isTerminal(run.value.status) && cancelState.value !== "requested");
 
-function nodeTone(status: string) {
-  if (status === "ok") return "ok";
-  if (status === "running") return "run live";
-  if (status === "waiting" || status === "skipped") return "warn";
-  if (status === "cancelled") return "";
-  if (status === "budget_exhausted") return "warn";
-  return "bad";
-}
-
-function nodeLabel(status: string) {
-  if (status === "ok") return "完成";
-  if (status === "running") return "运行中";
-  if (status === "waiting") return "待确认";
-  if (status === "skipped") return "已跳过";
-  if (status === "cancelled") return "已取消";
-  if (status === "budget_exhausted") return "预算用尽";
-  return "失败";
-}
+// 步骤状态文案与配色统一从 api.ts 取，避免轨迹页与沙箱页各写一套后走样。
 </script>
 
 <template>
@@ -287,7 +272,7 @@ function nodeLabel(status: string) {
           >
             <td class="num mono">{{ s.seq }}</td>
             <td class="mono">{{ s.node }}</td>
-            <td><span class="pill" :class="nodeTone(s.status)"><i class="dot" />{{ nodeLabel(s.status) }}</span></td>
+            <td><span class="pill" :class="stepTone(s.status)"><i class="dot" />{{ stepLabel(s.status) }}</span></td>
             <td class="num mono">{{ s.ms ? s.ms + "ms" : "—" }}</td>
             <td class="num mono">{{ s.tokens || "—" }}</td>
             <td class="small">{{ s.summary }}</td>
