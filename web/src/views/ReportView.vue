@@ -36,8 +36,6 @@ onMounted(async () => {
 
 const citations = computed(() => report.value?.citations ?? []);
 const ratio = computed(() => Math.round((report.value?.verified_ratio ?? 0) * 100));
-/** 校验没通过的引用条数（``verified`` 缺省视为通过，老报告没有这个字段）。 */
-const failedCount = computed(() => citations.value.filter((c) => c.verified === false).length);
 
 function esc(text: string): string {
   return text.replace(
@@ -128,10 +126,20 @@ function mdToHtml(md: string, links: Map<number, string>): string {
   return out.join("");
 }
 
+/**
+ * 正文只渲染结论与问题：「证据清单」是所有来源的逐条罗列，与侧栏重复，
+ * 页面上统一在侧栏列一次。markdown 原文保持完整（导出/存档仍带来源）。
+ */
+const bodyMd = computed(() => {
+  const md = report.value?.markdown ?? "";
+  const cut = md.indexOf("## 证据清单");
+  return cut >= 0 ? md.slice(0, cut) : md;
+});
+
 const rendered = computed(() => {
   const links = new Map<number, string>();
   for (const c of report.value?.citations ?? []) links.set(c.n, c.url);
-  return mdToHtml(report.value?.markdown ?? "", links);
+  return mdToHtml(bodyMd.value, links);
 });
 </script>
 
@@ -162,28 +170,27 @@ const rendered = computed(() => {
     <article class="card pad report" v-html="rendered" />
 
     <aside class="card pad">
-      <div class="hint" style="letter-spacing: 0.08em">引用核对</div>
+      <div class="hint" style="letter-spacing: 0.08em">引用来源</div>
+      <ol class="source-list">
+        <li v-for="c in citations" :key="c.n">
+          <a :href="c.url" target="_blank" rel="noreferrer">{{ c.n }}. {{ c.title || c.url }}</a>
+        </li>
+      </ol>
 
-      <div class="kv" style="margin-top: 10px">
+      <div class="kv" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line)">
         <span class="k">引用总数</span><span class="mono">{{ citations.length }}</span>
         <span class="k">可核查率</span><span class="mono">{{ ratio }}%</span>
-        <span class="k">未定位</span><span class="mono">{{ failedCount }}</span>
       </div>
-
-      <div class="hint" style="margin-top: 14px; line-height: 1.75">
-        来源只在正文「证据清单」列一次，这里不再重复。
-      </div>
-      <div class="hint" style="margin-top: 8px; line-height: 1.75">
-        可核查率 = 引用句能在对应来源原文里找到的比例，衡量的是<strong>可溯源</strong>，不是结论是否正确。
+      <div class="hint" style="margin-top: 10px; line-height: 1.7">
+        可核查率 = 引用句能在对应来源原文里找到的比例，衡量可溯源，不是结论对错。
       </div>
     </aside>
   </div>
 </template>
 
 <style>
-/* 报告卡填满所在列；整页收成一个居中的排版列，宽屏上不会在两张卡之间留出空隙，
-   单行字数也不会随屏幕一起变长（960 − 320 − 12 ≈ 628px，约 45 字）。 */
-.report-page { max-width: 960px; margin: 0 auto; }
+/* 报告卡铺满所在列，两张卡之间不留空隙：宽屏上跟着一起变宽，而不是缩在一边。 */
+.report-page { width: 100%; }
 .report { width: 100%; }
 
 .report h2 { font-size: 18px; margin: 4px 0 10px; }
@@ -192,21 +199,22 @@ const rendered = computed(() => {
 .report ul, .report ol { padding-left: 20px; margin: 8px 0; }
 .report li { margin-bottom: 6px; }
 
-/* 链接只有一种样子：编号与来源用同一套颜色、同一套下划线，避免两种链接风格打架。 */
-.report a.cite,
-.report a.src,
-.report-page aside a {
-  color: var(--indigo);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
-  font-weight: 500;
-}
-.report a.cite { font-family: var(--mono); font-size: 12px; margin-left: 2px; }
-.report a.src { overflow-wrap: anywhere; }
-.report a.cite:hover,
-.report a.src:hover,
-.report-page aside a:hover { color: var(--ink); }
+.report-page .source-list { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; }
+.report-page .source-list li { margin-bottom: 8px; line-height: 1.6; }
+.report-page .source-list a { color: var(--indigo); text-decoration: none; }
+.report-page .source-list a:hover { text-decoration: underline; }
 
-.report-page .kv .k { color: var(--muted); }
+/* 角标是小胶囊，来源是普通链接：两者作用不同，不强行统一。 */
+.report a.cite {
+  text-decoration: none;
+  font: 600 12px var(--mono);
+  color: var(--indigo);
+  background: var(--indigo-soft);
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-left: 2px;
+}
+.report a.cite:hover { background: #dfe3ff; }
+.report a.src { color: var(--indigo); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.report a.src:hover { color: var(--ink); }
 </style>
