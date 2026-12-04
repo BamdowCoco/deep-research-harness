@@ -308,21 +308,218 @@ async def _terminate(
     await session.commit()
 
 
-def _summary(
-    run: Run, questions: list[str], seen: set[str], started: float
-) -> dict[str, Any]:
+def _summary(run: Run, questions: list[str], sources: int, started: float) -> dict[str, Any]:
     """拼出 ``execute_run`` 的统一返回结构，正常与提前结束共用。"""
     return {
         "run_id": run.id,
         "status": run.status,
         "questions": len(questions),
-        "sources": len(seen),
+        "sources": sources,
         "elapsed_ms": int((time.perf_counter() - started) * 1000),
     }
 
 
+async def _step_output(
+    session: AsyncSession, run_id: str, node: str
+) -> dict[str, Any] | None:
+    """取某节点最近一次成功步骤的输出；没有则 ``None``。
+
+    续跑靠它判断「这一步做完了没有」：步骤里记的输出就是重跑时要复用的输入，
+    不需要另建一张「进度表」。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    :param node: 节点名。
+    :return: 步骤 ``output``；该节点没有成功记录时为 ``None``。
+    """
+    step = (
+        await session.execute(
+            select(RunStep)
+            .where(RunStep.run_id == run_id, RunStep.node == node, RunStep.status == "ok")
+            .order_by(RunStep.seq.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return step.output if step else None
+
+
+async def _sources_count(session: AsyncSession, run_id: str) -> int:
+    """该运行已落库的来源条数（去重后）。"""
+    from sqlalchemy import func
+
+    return int(
+        (
+            await session.execute(
+                select(func.count()).select_from(Source).where(Source.run_id == run_id)
+            )
+        ).scalar_one()
+    )
+
+
+async def _has_pending_approval(session: AsyncSession, run_id: str) -> bool:
+    """该运行是否还有待处理的人工审批。
+
+    续跑时不重复发起审批：否则同一个中断会被写两条待办，人工批一条、另一条永远挂着。
+    """
+    from sqlalchemy import func
+
+    from app.db.models import Approval
+
+    count = (
+        await session.execute(
+            select(func.count())
+            .select_from(Approval)
+            .where(Approval.run_id == run_id, Approval.status == "pending")
+        )
+    ).scalar_one()
+    return int(count) > 0
+
+
+async def _stage_planner(session: AsyncSession, run: Run) -> list[str]:
+    """节点：拆题，并记账 token 与费用。
+
+    :param session: 数据库会话。
+    :param run: 当前运行。
+    :return: 子问题列表。
+    """
+    await check_budget(session, run)
+    seq = await _next_seq(session, run.id)
+    run.used_steps = seq
+    t0 = time.perf_counter()
+    questions, tokens = await plan_questions(run.topic)
+    cost_cents = tokens_to_cents(tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens)
+    run.used_tokens += tokens
+    run.used_cost_cents += cost_cents
+    session.add(
+        RunStep(
+            run_id=run.id,
+            seq=seq,
+            node="planner",
+            status="ok",
+            latency_ms=int((time.perf_counter() - t0) * 1000),
+            tokens=tokens,
+            cost_cents=cost_cents,
+            output={"questions": questions, "tokens": tokens, "cost_cents": cost_cents},
+        )
+    )
+    await session.commit()
+    return questions
+
+
+async def _stage_search(session: AsyncSession, run: Run, questions: list[str]) -> None:
+    """节点：逐子问题检索，按 URL 去重落 ``sources``。"""
+    await check_budget(session, run)
+    seq = await _next_seq(session, run.id)
+    run.used_steps = seq
+    provider = get_search_provider()
+    t0 = time.perf_counter()
+    seen: set[str] = {s.url for s in await get_run_sources(session, run.id)}
+    before = len(seen)
+    hits_total = 0
+    for question in questions:
+        for hit in await provider.search(question, limit=5):
+            hits_total += 1
+            if hit.url in seen:
+                continue
+            seen.add(hit.url)
+            session.add(
+                Source(
+                    run_id=run.id,
+                    url=hit.url,
+                    title=hit.title,
+                    domain=hit.domain,
+                    text=hit.snippet,
+                )
+            )
+    session.add(
+        RunStep(
+            run_id=run.id,
+            seq=seq,
+            node="search",
+            status="ok",
+            latency_ms=int((time.perf_counter() - t0) * 1000),
+            output={
+                "questions": len(questions),
+                "hits": hits_total,
+                "unique": len(seen) - before,
+            },
+        )
+    )
+    await session.commit()
+
+
+async def _stage_evidence(session: AsyncSession, run: Run, questions: list[str]) -> None:
+    """节点：从来源里抽可引用句并打分。"""
+    await check_budget(session, run)
+    seq = await _next_seq(session, run.id)
+    run.used_steps = seq
+    t0 = time.perf_counter()
+    evidence_count, conflict_count = await _judge_evidence(session, run, questions)
+    session.add(
+        RunStep(
+            run_id=run.id,
+            seq=seq,
+            node="evidence_judge",
+            status="ok",
+            latency_ms=int((time.perf_counter() - t0) * 1000),
+            output={"evidence": evidence_count, "conflicts": conflict_count},
+        )
+    )
+    await session.commit()
+
+
+async def _stage_writer(session: AsyncSession, run: Run, questions: list[str]) -> None:
+    """节点：按证据写带角标的报告。"""
+    await check_budget(session, run)
+    seq = await _next_seq(session, run.id)
+    run.used_steps = seq
+    t0 = time.perf_counter()
+    _report, citations, _texts = await _write_report(session, run, questions)
+    session.add(
+        RunStep(
+            run_id=run.id,
+            seq=seq,
+            node="writer",
+            status="ok",
+            latency_ms=int((time.perf_counter() - t0) * 1000),
+            output={"citations": len(citations)},
+        )
+    )
+    await session.commit()
+
+
+async def _stage_verifier(session: AsyncSession, run: Run) -> None:
+    """节点：校验引用是否真的出现在来源里，回填可核查率。"""
+    await check_budget(session, run)
+    seq = await _next_seq(session, run.id)
+    run.used_steps = seq
+    t0 = time.perf_counter()
+    report = await get_report(session, run.id)
+    texts = {s.id: (s.text or "") for s in await get_run_sources(session, run.id)}
+    verified_ratio, failures = await _verify_report(
+        session, report, list(report.citations or []), texts
+    )
+    session.add(
+        RunStep(
+            run_id=run.id,
+            seq=seq,
+            node="verifier",
+            status="ok",
+            latency_ms=int((time.perf_counter() - t0) * 1000),
+            output={"verified_ratio": verified_ratio, "failures": failures},
+        )
+    )
+    await session.commit()
+
+
 async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
     """执行主链路：拆题 → 检索 → 证据判定 → 写报告 → 校验 → （可选）审批 + 沙箱。
+
+    可续跑：每个节点先看 ``run_steps`` 里有没有它的成功记录，有就跳过并复用输出。
+    worker 被杀后租约过期、另一个 worker 重新认领，会从这里接着跑，而不是把已完成的
+    节点重插一遍——重插既撞 ``(run_id, seq)`` 唯一键，也等于重复花钱。
+    断点的真相是业务账簿（``run_steps``），不是 LangGraph 的 checkpoint；
+    checkpoint 只负责审批子图那一次中断。
 
     每个节点开始前调用 :func:`app.graph.budget.check`：超预算或已被取消就停在这里，
     不再往下跑。已产出的报告不会回滚——预算是「不再继续花钱」，不是「毁掉已有结果」。
@@ -333,210 +530,132 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
     :raises Exception: 真正的执行失败会把运行置为 ``failed`` 后重新抛出，
         保证失败不会留下「假运行中」的记录；取消与超预算走正常返回，不算异常。
     """
-    provider = get_search_provider()
     questions: list[str] = []
-    seen: set[str] = set()
-    seq = 0
     started = time.perf_counter()
     run.status = RunStatus.RUNNING
     run.started_at = run.started_at or datetime.now()
     await session.commit()
 
     try:
-        await check_budget(session, run)
-        seq += 1
-        run.used_steps = seq
-        t0 = time.perf_counter()
-        questions, tokens = await plan_questions(run.topic)
-        cost_cents = tokens_to_cents(tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens)
-        run.used_tokens += tokens
-        run.used_cost_cents += cost_cents
-        session.add(
-            RunStep(
-                run_id=run.id,
-                seq=seq,
-                node="planner",
-                status="ok",
-                latency_ms=int((time.perf_counter() - t0) * 1000),
-                tokens=tokens,
-                cost_cents=cost_cents,
-                output={"questions": questions, "tokens": tokens, "cost_cents": cost_cents},
-            )
-        )
-        await session.commit()
+        # 续跑：已经成功过的节点直接跳过，并复用它的输出当下游输入。
+        planner_out = await _step_output(session, run.id, "planner")
+        if planner_out is None:
+            questions = await _stage_planner(session, run)
+        else:
+            questions = [str(q) for q in planner_out.get("questions") or []]
+            logger.info("run.resume", extra={"run_id": run.id, "skip": "planner"})
 
-        await check_budget(session, run)
-        seq += 1
-        run.used_steps = seq
-        t0 = time.perf_counter()
-        hits_total = 0
-        for question in questions:
-            for hit in await provider.search(question, limit=5):
-                hits_total += 1
-                if hit.url in seen:
-                    continue
-                seen.add(hit.url)
-                session.add(
-                    Source(
-                        run_id=run.id,
-                        url=hit.url,
-                        title=hit.title,
-                        domain=hit.domain,
-                        text=hit.snippet,
-                    )
-                )
-        session.add(
-            RunStep(
-                run_id=run.id,
-                seq=seq,
-                node="search",
-                status="ok",
-                latency_ms=int((time.perf_counter() - t0) * 1000),
-                output={"questions": len(questions), "hits": hits_total, "unique": len(seen)},
-            )
-        )
-        await session.commit()
+        if await _step_output(session, run.id, "search") is None:
+            await _stage_search(session, run, questions)
 
-        await check_budget(session, run)
-        seq += 1
-        run.used_steps = seq
-        t0 = time.perf_counter()
-        evidence_count, conflict_count = await _judge_evidence(session, run, questions)
-        session.add(
-            RunStep(
-                run_id=run.id,
-                seq=seq,
-                node="evidence_judge",
-                status="ok",
-                latency_ms=int((time.perf_counter() - t0) * 1000),
-                output={"evidence": evidence_count, "conflicts": conflict_count},
-            )
-        )
-        await session.commit()
+        if await _step_output(session, run.id, "evidence_judge") is None:
+            await _stage_evidence(session, run, questions)
 
-        await check_budget(session, run)
-        seq += 1
-        run.used_steps = seq
-        t0 = time.perf_counter()
-        report, citations, texts = await _write_report(session, run, questions)
-        session.add(
-            RunStep(
-                run_id=run.id,
-                seq=seq,
-                node="writer",
-                status="ok",
-                latency_ms=int((time.perf_counter() - t0) * 1000),
-                output={"citations": len(citations)},
-            )
-        )
-        await session.commit()
+        if await _step_output(session, run.id, "writer") is None:
+            await _stage_writer(session, run, questions)
 
-        await check_budget(session, run)
-        seq += 1
-        run.used_steps = seq
-        t0 = time.perf_counter()
-        verified_ratio, failures = await _verify_report(session, report, citations, texts)
-        session.add(
-            RunStep(
-                run_id=run.id,
-                seq=seq,
-                node="verifier",
-                status="ok",
-                latency_ms=int((time.perf_counter() - t0) * 1000),
-                output={"verified_ratio": verified_ratio, "failures": failures},
-            )
-        )
-        await session.commit()
+        if await _step_output(session, run.id, "verifier") is None:
+            await _stage_verifier(session, run)
+
+        sources = await _sources_count(session, run.id)
 
         if run.allow_code:
-            # 沙箱是可选的尾步：预算不够就跳过它，报告照常交付；被取消则直接落终态。
-            try:
-                await check_budget(session, run)
-            except RunCancelled as exc:
-                await _terminate(
-                    session,
-                    run,
-                    status=RunStatus.CANCELLED,
-                    node="cancel",
-                    detail={"reason": str(exc), "skipped": "sandbox"},
-                )
-                return _summary(run, questions, seen, started)
-            except BudgetExceeded as exc:
-                seq = await _next_seq(session, run.id)
-                session.add(
-                    RunStep(
-                        run_id=run.id,
-                        seq=seq,
-                        node="sandbox",
-                        status="skipped",
-                        output={"skipped": True, "reason": str(exc), **exc.as_dict()},
-                    )
-                )
-                run.used_steps = seq
+            if await _step_output(session, run.id, "sandbox") is not None:
+                logger.info("run.resume", extra={"run_id": run.id, "skip": "sandbox"})
+            elif await _has_pending_approval(session, run.id):
+                # 上一次已经挂起了审批，续跑只把状态摆回「待确认」，不再发起第二次中断。
+                run.status = RunStatus.WAITING_APPROVAL
                 await session.commit()
+                return _summary(run, questions, sources, started)
             else:
-                seq = await _next_seq(session, run.id)
-                t0 = time.perf_counter()
-                from app.db.models import Approval
-                from app.graph.approval import build_approval_graph
-                from app.graph.checkpoint import get_checkpointer
-                from app.services.approvals import build_compute_code
-
-                code = await build_compute_code(session, run.id)
-                graph = build_approval_graph(await get_checkpointer())
-                config = {"configurable": {"thread_id": f"run-{run.id}"}}
-                out = await graph.ainvoke({"run_id": run.id, "code": code}, config)
-
-                if "__interrupt__" in out:
-                    session.add(
-                        Approval(
-                            run_id=run.id,
-                            thread_id=f"run-{run.id}",
-                            status="pending",
-                            code=code,
-                        )
+                # 沙箱是可选尾步：预算不够就跳过它，报告照常交付；被取消则直接落终态。
+                try:
+                    await check_budget(session, run)
+                except RunCancelled as exc:
+                    await _terminate(
+                        session,
+                        run,
+                        status=RunStatus.CANCELLED,
+                        node="cancel",
+                        detail={"reason": str(exc), "skipped": "sandbox"},
                     )
+                    return _summary(run, questions, sources, started)
+                except BudgetExceeded as exc:
+                    seq = await _next_seq(session, run.id)
                     session.add(
                         RunStep(
                             run_id=run.id,
                             seq=seq,
-                            node="approval",
-                            status="waiting",
-                            latency_ms=int((time.perf_counter() - t0) * 1000),
-                            output={"code": code},
+                            node="sandbox",
+                            status="skipped",
+                            output={"skipped": True, "reason": str(exc), **exc.as_dict()},
                         )
                     )
-                    run.status = RunStatus.WAITING_APPROVAL
                     run.used_steps = seq
                     await session.commit()
-                    return _summary(run, questions, seen, started)
+                else:
+                    seq = await _next_seq(session, run.id)
+                    t0 = time.perf_counter()
+                    from app.db.models import Approval
+                    from app.graph.approval import build_approval_graph
+                    from app.graph.checkpoint import get_checkpointer
+                    from app.services.approvals import build_compute_code
 
-                session.add(
-                    RunStep(
-                        run_id=run.id,
-                        seq=seq,
-                        node="sandbox",
-                        status="ok",
-                        latency_ms=int((time.perf_counter() - t0) * 1000),
-                        output=out.get("result"),
+                    code = await build_compute_code(session, run.id)
+                    graph = build_approval_graph(await get_checkpointer())
+                    config = {"configurable": {"thread_id": f"run-{run.id}"}}
+                    out = await graph.ainvoke({"run_id": run.id, "code": code}, config)
+
+                    if "__interrupt__" in out:
+                        session.add(
+                            Approval(
+                                run_id=run.id,
+                                thread_id=f"run-{run.id}",
+                                status="pending",
+                                code=code,
+                            )
+                        )
+                        session.add(
+                            RunStep(
+                                run_id=run.id,
+                                seq=seq,
+                                node="approval",
+                                status="waiting",
+                                latency_ms=int((time.perf_counter() - t0) * 1000),
+                                output={"code": code},
+                            )
+                        )
+                        run.status = RunStatus.WAITING_APPROVAL
+                        run.used_steps = seq
+                        await session.commit()
+                        return _summary(run, questions, sources, started)
+
+                    session.add(
+                        RunStep(
+                            run_id=run.id,
+                            seq=seq,
+                            node="sandbox",
+                            status="ok",
+                            latency_ms=int((time.perf_counter() - t0) * 1000),
+                            output=out.get("result"),
+                        )
                     )
-                )
-                await session.commit()
+                    await session.commit()
 
         run.status = RunStatus.COMPLETED
-        run.used_steps = seq
+        run.used_steps = await _next_seq(session, run.id) - 1
         run.finished_at = datetime.now()
         await session.commit()
-        return _summary(run, questions, seen, started)
+        return _summary(run, questions, sources, started)
     except RunCancelled as exc:  # 取消是正常终态，不记为失败
         await _terminate(
             session,
             run,
             status=RunStatus.CANCELLED,
             node="cancel",
-            detail={"reason": str(exc), "steps": seq},
+            detail={"reason": str(exc)},
         )
-        return _summary(run, questions, seen, started)
+        return _summary(run, questions, await _sources_count(session, run.id), started)
     except BudgetExceeded as exc:
         degraded = await _has_report(session, run.id)
         await _terminate(
@@ -544,10 +663,10 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
             run,
             status=RunStatus.BUDGET_EXHAUSTED,
             node="budget",
-            detail={**exc.as_dict(), "steps": seq, "degraded": degraded},
+            detail={**exc.as_dict(), "degraded": degraded},
             error=f"budget_exceeded:{exc.limit}",
         )
-        return _summary(run, questions, seen, started)
+        return _summary(run, questions, await _sources_count(session, run.id), started)
     except Exception as exc:  # noqa: BLE001 - 任何失败都要落终态
         run.status = RunStatus.FAILED
         run.error = str(exc)[:500]

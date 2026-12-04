@@ -1,4 +1,4 @@
-"""worker 进程：恢复过期租约，循环认领并执行。
+"""worker 进程：回收过期租约，循环认领并执行。
 
 单独运行：
 
@@ -9,6 +9,10 @@
 为什么先轮询而不是消息队列
     W1 的任务量很小，MySQL 的 ``SKIP LOCKED`` 已足够；引入 Redis 只会多一个要
     运维的组件。等并发上来再换队列，接口不变。
+
+为什么循环里也要回收租约
+    只在启动时回收，意味着「A 进程崩了，要等 B 进程重启」才被捡回来。
+    空闲时每 30 秒扫一次过期租约，崩溃的任务最多等一轮就被另一个 worker 接着跑。
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
+import time
 
 from app.core.logging import get_logger, setup_logging
 from app.db.session import SessionLocal
@@ -23,6 +28,7 @@ from app.services.runs import execute_run
 from app.worker.lease import claim, recover_stale
 
 WORKER_ID = f"{socket.gethostname()}-{os.getpid()}"
+RECOVER_INTERVAL_SECONDS = 30
 logger = get_logger(__name__)
 
 
@@ -41,16 +47,24 @@ async def run_once() -> bool:
 
 
 async def main(interval_seconds: float = 1.0) -> None:
-    """worker 主循环：先回收过期租约，再持续消费。"""
+    """worker 主循环：先回收过期租约，再持续消费，空闲时定期回收。"""
     setup_logging()
     async with SessionLocal() as session:
         recovered = await recover_stale(session)
     logger.info("worker.start", extra={"worker_id": WORKER_ID, "recovered": recovered})
 
+    last_recover = time.monotonic()
     while True:
         worked = await run_once()
         if not worked:
             await asyncio.sleep(interval_seconds)
+
+        if time.monotonic() - last_recover >= RECOVER_INTERVAL_SECONDS:
+            async with SessionLocal() as session:
+                recovered = await recover_stale(session)
+            if recovered:
+                logger.info("worker.recovered", extra={"count": recovered})
+            last_recover = time.monotonic()
 
 
 if __name__ == "__main__":

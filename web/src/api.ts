@@ -42,7 +42,7 @@ export interface RunDetailDto extends RunDto {
 
 const LABEL: Record<string, string> = {
   queued: "排队中", planning: "规划中", running: "运行中",
-  waiting_approval: "待确认", sources_ready: "来源就绪",
+  waiting_approval: "待确认", sources_ready: "来源就绪", evidence_ready: "证据就绪",
   completed: "已完成", failed: "失败", cancelled: "已取消",
   budget_exhausted: "预算用尽",
 };
