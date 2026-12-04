@@ -38,49 +38,91 @@ const citations = computed(() => report.value?.citations ?? []);
 const ratio = computed(() => Math.round((report.value?.verified_ratio ?? 0) * 100));
 
 function esc(text: string): string {
-  return text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c] as string));
+  return text.replace(
+    /[&<>"]/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string),
+  );
+}
+
+/** 链接文字只显示域名与路径，避免一行里塞进整条 URL 把排版撑歪。 */
+function shortUrl(url: string): string {
+  const shown = url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  return shown.length > 46 ? `${shown.slice(0, 44)}…` : shown;
+}
+
+function anchor(url: string): string {
+  return `<a class="src" href="${esc(url)}" target="_blank" rel="noreferrer">${esc(shortUrl(url))}</a>`;
+}
+
+/**
+ * 把报告里的链接变成可点的。
+ *
+ * 报告里的来源写成 ``<https://…>``（尖括号包住），转义后是 ``&lt;https://…&gt;``；
+ * 先把它换掉，再处理不带尖括号的裸链接。必须排在引用角标之前——角标替换出来的
+ * 锚点自带 ``href="https://…"``，排后面会被再次包一层。
+ */
+function autolink(html: string): string {
+  return html
+    .replace(/&lt;(https?:\/\/[^\s&]+?)&gt;/g, (_m, url: string) => anchor(url))
+    .replace(
+      /(^|[\s（(])(https?:\/\/[^\s<>&]+)/g,
+      (_m, pre: string, url: string) => `${pre}${anchor(url)}`,
+    );
 }
 
 function inline(text: string, links: Map<number, string>): string {
-  return esc(text)
+  return autolink(esc(text))
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
     .replace(/\[(\d+)\]/g, (_, n) => {
       const url = links.get(Number(n));
       const label = `[${n}]`;
       return url
-        ? `<a class="cite" href="${url}" target="_blank" rel="noreferrer">${label}</a>`
+        ? `<a class="cite" href="${esc(url)}" target="_blank" rel="noreferrer">${label}</a>`
         : `<span class="cite">${label}</span>`;
     });
 }
 
-/** 极简 Markdown：支持 #/##、列表、段落与引用角标，够报告展示。 */
+/** 极简 Markdown：支持 #/##、有序/无序列表、段落、链接与引用角标，够报告展示。 */
 function mdToHtml(md: string, links: Map<number, string>): string {
   const out: string[] = [];
-  let inList = false;
+  let list: "ul" | "ol" | null = null;
+  const closeList = () => {
+    if (list) out.push(`</${list}>`);
+    list = null;
+  };
+
   for (const raw of md.split("\n")) {
     const line = raw.trim();
     if (!line) {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
+      closeList();
       continue;
     }
     if (line.startsWith("## ")) {
+      closeList();
       out.push(`<h3>${inline(line.slice(3), links)}</h3>`);
     } else if (line.startsWith("# ")) {
+      closeList();
       out.push(`<h2>${inline(line.slice(2), links)}</h2>`);
     } else if (line.startsWith("- ")) {
-      if (!inList) {
+      if (list !== "ul") {
+        closeList();
         out.push("<ul>");
-        inList = true;
+        list = "ul";
       }
       out.push(`<li>${inline(line.slice(2), links)}</li>`);
+    } else if (/^\d+\.\s/.test(line)) {
+      if (list !== "ol") {
+        closeList();
+        out.push("<ol>");
+        list = "ol";
+      }
+      out.push(`<li>${inline(line.replace(/^\d+\.\s/, ""), links)}</li>`);
     } else {
+      closeList();
       out.push(`<p>${inline(line, links)}</p>`);
     }
   }
-  if (inList) out.push("</ul>");
+  closeList();
   return out.join("");
 }
 
@@ -134,10 +176,14 @@ const rendered = computed(() => {
 </template>
 
 <style>
-.report { max-width: 44ch; }
+/* 报告卡填满所在列，只在很宽的屏上收口；640px 约合 44 字一行，44ch 会把卡压成 335px。 */
+.report { width: 100%; max-width: 640px; }
 .report h2 { font-size: 18px; margin: 4px 0 10px; }
 .report h3 { font-size: 14px; margin: 20px 0 8px; }
 .report p, .report li { font-size: 13.5px; line-height: 1.85; }
-.report ul { padding-left: 18px; }
+.report ul, .report ol { padding-left: 20px; margin: 8px 0; }
+.report li { margin-bottom: 6px; }
 .report .cite { text-decoration: none; font: 600 12px var(--mono); color: var(--indigo); background: var(--indigo-soft); border-radius: 4px; padding: 1px 5px; margin-left: 2px; }
+.report a.src { color: var(--indigo); text-decoration: none; border-bottom: 1px solid currentColor; overflow-wrap: anywhere; }
+.report a.src:hover { color: var(--ink); }
 </style>
