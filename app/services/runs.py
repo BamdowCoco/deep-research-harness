@@ -216,9 +216,49 @@ async def get_report(session: AsyncSession, run_id: str) -> Report:
     return report
 
 
+async def _existing_dedup_keys(session: AsyncSession, run_id: str) -> set[str]:
+    """取本次运行已有的证据指纹，用于续跑与补检索时去重。"""
+    rows = (
+        await session.execute(select(Evidence.dedup_key).where(Evidence.run_id == run_id))
+    ).scalars().all()
+    return {key for key in rows if key}
+
+
+async def _extract_for_question(
+    session: AsyncSession,
+    run: Run,
+    question: str,
+    sources: list[Source],
+    seen: set[str],
+) -> int:
+    """从给定来源里为某一个问题抽句，返回新增条数。"""
+    from app.graph.evidence import dedup_key, extract_quotes
+
+    added = 0
+    for source in sources:
+        for quote, score in extract_quotes(source.text or "", question, limit=2):
+            key = dedup_key(quote)
+            if key in seen:
+                continue
+            seen.add(key)
+            session.add(
+                Evidence(
+                    run_id=run.id,
+                    source_id=source.id,
+                    quote=quote,
+                    question=question[:300],
+                    verdict="support" if score >= 0.12 else "neutral",
+                    relevance=score,
+                    dedup_key=key,
+                )
+            )
+            added += 1
+    return added
+
+
 async def _judge_evidence(
     session: AsyncSession, run: Run, questions: list[str]
-) -> tuple[int, int]:
+) -> tuple[int, int, dict[str, int]]:
     """按子问题抽可引用句，落 ``evidence``。
 
     做法：对每个子问题单独去所有来源里找句子。**不能把所有问题拼成一个串去打分**——
@@ -228,35 +268,109 @@ async def _judge_evidence(
     :param session: 数据库会话。
     :param run: 当前运行。
     :param questions: 子问题，逐条作为打分查询。
-    :return: ``(证据条数, 冲突条数)``；冲突仍是占位，恒为 0。
+    :return: ``(证据条数, 冲突条数, 每个问题的证据条数)``；冲突仍是占位，恒为 0。
     """
-    from app.graph.evidence import dedup_key, extract_quotes
-
     sources = await get_run_sources(session, run.id)
+    seen = await _existing_dedup_keys(session, run.id)
     count = 0
     conflicts = 0
-    seen: set[str] = set()
+    per_question: dict[str, int] = {}
 
     for question in questions:
-        for source in sources:
-            for quote, score in extract_quotes(source.text or "", question, limit=2):
-                key = dedup_key(quote)
-                if key in seen:
-                    continue
-                seen.add(key)
-                session.add(
-                    Evidence(
-                        run_id=run.id,
-                        source_id=source.id,
-                        quote=quote,
-                        question=question[:300],
-                        verdict="support" if score >= 0.12 else "neutral",
-                        relevance=score,
-                        dedup_key=key,
-                    )
-                )
-                count += 1
-    return count, conflicts
+        before = len(seen)
+        await _extract_for_question(session, run, question, sources, seen)
+        per_question[question] = len(seen) - before
+        count += per_question[question]
+    return count, conflicts, per_question
+
+
+#: 某个问题的证据少于这个数，就认为取证不足，值得补搜一次。
+_GAP_THRESHOLD = 2
+#: 每次运行最多补几个问题：再多就变成「无限重搜」，预算和时长都失控。
+_GAP_MAX_QUESTIONS = 2
+
+
+async def _supplement_gaps(
+    session: AsyncSession,
+    run: Run,
+    questions: list[str],
+    queries: list[str],
+    per_question: dict[str, int],
+) -> dict[str, Any]:
+    """证据不足的问题，换一组检索词再搜一轮。
+
+    只补「有缺口」的问题，且最多补 ``_GAP_MAX_QUESTIONS`` 个；每次补搜前过预算守卫，
+    超预算就放弃——补检索是锦上添花，不能把运行拖死。
+
+    :param session: 数据库会话。
+    :param run: 当前运行。
+    :param questions: 问题原句。
+    :param queries: 与 ``questions`` 对齐的检索词。
+    :param per_question: 首轮取证后每个问题的证据条数。
+    :return: 补搜统计，写进步骤 output。
+    """
+    from app.services.settings import get_row
+
+    gaps = [q for q in questions if per_question.get(q, 0) < _GAP_THRESHOLD]
+    stats: dict[str, Any] = {
+        "gap_questions": len(gaps),
+        "supplemented": 0,
+        "new_sources": 0,
+        "new_evidence": 0,
+    }
+    if not gaps:
+        return stats
+
+    row = await get_row(session)
+    search_name = "mock" if row.debug_mode else (row.search_provider or None)
+    provider = get_search_provider(search_name)
+    existing_urls = {s.url for s in await get_run_sources(session, run.id)}
+    seen = await _existing_dedup_keys(session, run.id)
+    index_of = {question: index for index, question in enumerate(questions)}
+
+    for question in gaps[:_GAP_MAX_QUESTIONS]:
+        try:
+            await check_budget(session, run)
+        except (BudgetExceeded, RunCancelled):
+            break
+
+        base = queries[index_of.get(question, 0)] if queries else question
+        # 换词：加「官方文档」限定，把二手转载挤下去
+        try:
+            hits = await provider.search(f"{base} official documentation", limit=4)
+        except Exception as exc:  # noqa: BLE001 - 单次补搜失败不该中断运行
+            logger.info(
+                "evidence.gap_search_failed", extra={"run_id": run.id, "error": str(exc)}
+            )
+            continue
+
+        fresh = [hit for hit in hits if hit.url not in existing_urls][:3]
+        if not fresh:
+            continue
+
+        texts = await fetch_texts([hit.url for hit in fresh])
+        new_sources: list[Source] = []
+        for hit in fresh:
+            existing_urls.add(hit.url)
+            source = Source(
+                run_id=run.id,
+                url=hit.url,
+                title=hit.title,
+                domain=hit.domain,
+                text=texts.get(hit.url) or hit.snippet,
+            )
+            session.add(source)
+            new_sources.append(source)
+        await session.flush()
+
+        stats["supplemented"] += 1
+        stats["new_sources"] += len(new_sources)
+        stats["new_evidence"] += await _extract_for_question(
+            session, run, question, new_sources, seen
+        )
+
+    await session.commit()
+    return stats
 
 
 async def _write_report(
@@ -663,16 +777,26 @@ async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> 
     )
 
 
-async def _stage_evidence(session: AsyncSession, run: Run, questions: list[str]) -> None:
-    """节点：从来源里抽可引用句并打分。"""
+async def _stage_evidence(
+    session: AsyncSession,
+    run: Run,
+    questions: list[str],
+    queries: list[str] | None = None,
+) -> None:
+    """节点：从来源里抽可引用句并打分；证据不足的问题补搜一轮。"""
     await check_budget(session, run)
     step = await _start_step(session, run, "evidence_judge")
     t0 = time.perf_counter()
-    evidence_count, conflict_count = await _judge_evidence(session, run, questions)
+    evidence_count, conflict_count, per_question = await _judge_evidence(session, run, questions)
+    await session.commit()
+
+    supplement = await _supplement_gaps(session, run, questions, queries or [], per_question)
+    evidence_count += int(supplement.get("new_evidence", 0))
+
     await _finish_step(
         session,
         step,
-        output={"evidence": evidence_count, "conflicts": conflict_count},
+        output={"evidence": evidence_count, "conflicts": conflict_count, **supplement},
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
 
@@ -753,7 +877,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
             await _stage_search(session, run, queries)
 
         if await _step_output(session, run.id, "evidence_judge") is None:
-            await _stage_evidence(session, run, questions)
+            await _stage_evidence(session, run, questions, queries)
 
         if await _step_output(session, run.id, "writer") is None:
             await _stage_writer(session, run, questions, llm)
