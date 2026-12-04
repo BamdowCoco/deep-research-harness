@@ -173,7 +173,8 @@ const rendered = computed(() => {
       <div class="hint" style="letter-spacing: 0.08em">引用来源</div>
       <ol class="source-list">
         <li v-for="c in citations" :key="c.n">
-          <a :href="c.url" target="_blank" rel="noreferrer">{{ c.n }}. {{ c.title || c.url }}</a>
+          <span class="n">[{{ c.n }}]</span>
+          <a :href="c.url" target="_blank" rel="noreferrer">{{ c.title || c.url }}</a>
         </li>
       </ol>
 
@@ -199,9 +200,16 @@ const rendered = computed(() => {
 .report ul, .report ol { padding-left: 20px; margin: 8px 0; }
 .report li { margin-bottom: 6px; }
 
-.report-page .source-list { margin: 10px 0 0; padding-left: 18px; font-size: 12.5px; }
-.report-page .source-list li { margin-bottom: 8px; line-height: 1.6; }
-.report-page .source-list a { color: var(--indigo); text-decoration: none; }
+/* 序号用 flex + baseline 固定在首行：标题换行时编号不会掉到第二行去。 */
+.report-page .source-list { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12.5px; }
+.report-page .source-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.report-page .source-list .n { flex: 0 0 auto; color: var(--muted); font: 500 11.5px var(--mono); }
+.report-page .source-list a { flex: 1; min-width: 0; color: var(--indigo); text-decoration: none; line-height: 1.6; padding: 4px 0; }
 .report-page .source-list a:hover { text-decoration: underline; }
 
 /* 角标是小胶囊，来源是普通链接：两者作用不同，不强行统一。 */
