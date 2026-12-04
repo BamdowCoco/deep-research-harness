@@ -29,3 +29,5 @@ sandbox/workspace/
 # 系统
 .DS_Store
 Thumbs.db
+# 本地服务状态与日志
+.dev/

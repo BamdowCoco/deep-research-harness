@@ -41,21 +41,29 @@
 ## 快速开始
 
 ```bash
-# 1. 依赖与数据库
+# 一次性准备
 uv sync
 docker compose up -d mysql            # MySQL 8.4，映射到 3320
 uv run alembic upgrade head
+cd web && npm install && cd ..
 
-# 2. 后端（两个进程）
+# 一键起停（Windows：PowerShell 7 或 Windows PowerShell 均可）
+pwsh scripts/dev.ps1 start            # API 8200 + worker + 前端 5173
+pwsh scripts/dev.ps1 status           # 端口 / PID / 存活
+pwsh scripts/dev.ps1 stop             # 停掉三个进程（按 PID + 端口兜底）
+pwsh scripts/dev.ps1 start -WithDb    # 顺带 docker compose 起 MySQL
+
+# 也可以手工起（三个进程，各自一个终端）
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8200
-uv run python -m app.worker.main       # 独立进程：认领任务、回收过期租约
+uv run python -m app.worker.main
+cd web && npm run dev
 
-# 3. 前端
-cd web && npm install && npm run dev   # http://127.0.0.1:5173
-
-# 4. 评测（可选）
+# 评测（可选）
 uv run python evals/run_eval.py        # 20 题跑批，结果写 evals/results/
 ```
+
+`scripts/dev.ps1` 的日志在 `.dev/logs/`，PID 记录在 `.dev/pids.json`（都已 gitignore）。
+双击 `scripts/dev.cmd start` 也行——它会自动挑 PowerShell 7 或系统自带的 PowerShell。
 
 配置全在 `.env`（见 `.env.example`）：`database_url`、`search_provider`（`mock` / `searxng`）、
 `llm_api_key`（不配则拆题走规则版）、`sandbox_mode`（`local` / `docker`）、三个预算上限。
