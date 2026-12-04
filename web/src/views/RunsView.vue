@@ -57,14 +57,45 @@ function open(id: string) {
   router.push(`/runs/${id}`);
 }
 
-async function remove(id: string, topic: string) {
-  if (!window.confirm(`删除「${topic}」？步骤、来源、证据与报告都会一起删掉，不可恢复。`)) return;
-  try {
-    await deleteRun(id);
-    await load();
-  } catch (e: any) {
-    window.alert(e?.message || "删除失败");
+const selectMode = ref(false);
+const selected = ref<string[]>([]);
+
+function toggleSelectMode() {
+  selectMode.value = !selectMode.value;
+  selected.value = [];
+}
+
+function toggleOne(id: string) {
+  const index = selected.value.indexOf(id);
+  if (index >= 0) selected.value.splice(index, 1);
+  else selected.value.push(id);
+}
+
+const allChecked = computed(
+  () => visible.value.length > 0 && selected.value.length === visible.value.length,
+);
+
+function toggleAll() {
+  selected.value = allChecked.value ? [] : visible.value.map((r) => r.id);
+}
+
+async function removeSelected() {
+  const ids = [...selected.value];
+  if (!ids.length) return;
+  if (!window.confirm(`删除选中的 ${ids.length} 条任务？步骤、来源、证据与报告都会一起删掉，不可恢复。`)) {
+    return;
   }
+  const failed: string[] = [];
+  for (const id of ids) {
+    try {
+      await deleteRun(id);
+    } catch (e: any) {
+      failed.push(`${id.slice(0, 8)}: ${e?.message || "删除失败"}`);
+    }
+  }
+  selected.value = [];
+  await load();
+  if (failed.length) window.alert(`部分未删除（进行中的任务需先取消）：\n${failed.join("\n")}`);
 }
 
 function pct(used: number, max: number) {
@@ -79,8 +110,30 @@ function pct(used: number, max: number) {
       <div class="sub">每个课题有预算上限；点开可看节点轨迹、证据与报告。</div>
     </div>
     <div class="actions">
-      <button class="btn ghost" @click="filter = 'all'">刷新</button>
-      <button class="btn primary" @click="router.push('/runs/new')">新建任务</button>
+      <template v-if="!selectMode">
+        <button class="btn ghost" title="进入多选，可批量删除" @click="toggleSelectMode">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" style="vertical-align: -2px; margin-right: 5px">
+            <rect x="1.5" y="1.5" width="13" height="13" rx="3" stroke="currentColor" stroke-width="1.4" />
+            <path d="M4.5 8l2.2 2.2L11.5 5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          选择
+        </button>
+        <button class="btn ghost" @click="load()">刷新</button>
+        <button class="btn primary" @click="router.push('/runs/new')">新建任务</button>
+      </template>
+      <template v-else>
+        <span class="hint" style="align-self: center">已选 {{ selected.length }} 项</span>
+        <button class="btn ghost" :disabled="!visible.length" @click="toggleAll">
+          {{ allChecked ? "全不选" : "全选本页" }}
+        </button>
+        <button class="btn danger" :disabled="!selected.length" @click="removeSelected">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" style="vertical-align: -2px; margin-right: 5px">
+            <path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.2h4.8l.6-8.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          删除所选
+        </button>
+        <button class="btn ghost" @click="toggleSelectMode">取消</button>
+      </template>
     </div>
   </div>
 
@@ -100,17 +153,27 @@ function pct(used: number, max: number) {
     <table>
       <thead>
         <tr>
+          <th v-if="selectMode" style="width: 44px">
+            <input type="checkbox" :checked="allChecked" @change="toggleAll" aria-label="全选" />
+          </th>
           <th>课题</th>
           <th>状态</th>
           <th class="num">步数</th>
           <th class="num">预算消耗</th>
           <th class="num">费用</th>
           <th>更新</th>
-          <th class="num">操作</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="r in visible" :key="r.id" class="row" @click="open(r.id)">
+        <tr v-for="r in visible" :key="r.id" class="row" @click="selectMode ? toggleOne(r.id) : open(r.id)">
+          <td v-if="selectMode" @click.stop>
+            <input
+              type="checkbox"
+              :checked="selected.includes(r.id)"
+              @change="toggleOne(r.id)"
+              :aria-label="`选择 ${r.topic}`"
+            />
+          </td>
           <td>
             <div style="font-weight: 500">{{ r.topic }}</div>
             <div class="hint mono">{{ r.id }} · {{ r.sandbox ? "允许代码执行" : "仅检索" }}</div>
@@ -123,12 +186,9 @@ function pct(used: number, max: number) {
           </td>
           <td class="num mono">¥{{ (r.costCents / 100).toFixed(2) }}</td>
           <td class="hint">{{ r.updatedAt }}</td>
-          <td class="num">
-            <button class="btn sm danger" @click.stop="remove(r.id, r.topic)">删除</button>
-          </td>
         </tr>
         <tr v-if="!loading && !visible.length">
-          <td colspan="7" class="small" style="padding: 22px 14px; color: var(--muted)">
+          <td :colspan="selectMode ? 7 : 6" class="small" style="padding: 22px 14px; color: var(--muted)">
             没有符合条件的任务。
           </td>
         </tr>

@@ -201,7 +201,12 @@ const canCancel = computed(() => !isTerminal(run.value.status) && cancelState.va
     <div class="actions">
       <button class="btn ghost" @click="router.push('/')">返回列表</button>
       <button class="btn ghost" @click="removeRun">删除</button>
-      <button class="btn danger" :disabled="!canCancel" @click="requestCancel">
+      <button
+        v-if="!isTerminal(run.status)"
+        class="btn danger"
+        :disabled="!canCancel"
+        @click="requestCancel"
+      >
         {{ cancelState === "requesting" ? "请求中…" : cancelState === "requested" ? "已请求取消" : "取消运行" }}
       </button>
     </div>
