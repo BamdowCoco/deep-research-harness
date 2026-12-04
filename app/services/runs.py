@@ -715,26 +715,48 @@ async def _stage_planner(
     return questions, queries
 
 
-#: 一手来源优先：官方文档 / 代码仓 / 论文，比二手转载的摘要可信得多。
-_OFFICIAL_DOMAINS = (
-    "qdrant.tech",
-    "milvus.io",
-    "zilliz.com",
-    "docs.",
-    "github.com",
-    "arxiv.org",
-    "openai.com",
-    "postgresql.org",
+#: 出现在 URL 或标题里说明这页更像一手资料，而不是转载/问答。
+_AUTHORITY_HINTS = (
+    "docs",
+    "documentation",
+    "official",
+    "reference",
+    "pricing",
+    "guide",
+    "manual",
+    "spec",
+    "文档",
+    "官方",
+    "规范",
 )
+#: 顶层域名加分：教育/政府/组织站点通常比个人博客可靠。
+_AUTHORITY_TLDS = (".edu", ".gov", ".org", ".ac.")
 
 
-def _source_rank(url: str) -> int:
-    """域名排序权重：越小越靠前。非一手来源排最后。"""
-    lowered = url.lower()
-    for index, domain in enumerate(_OFFICIAL_DOMAINS):
-        if domain in lowered:
-            return index
-    return len(_OFFICIAL_DOMAINS)
+def _domain_of(url: str) -> str:
+    """取 URL 的主机名（去端口、去 www）。"""
+    from urllib.parse import urlparse
+
+    host = (urlparse(url).netloc or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
+
+def _authority_score(hit: Any) -> int:
+    """给一条命中打「是否像一手资料」的分：越高越靠前。
+
+    只看 URL 与标题里的通用词，不绑定任何厂商：换到 C++、物理、化学课题时，
+    ``cppreference.com``、``arxiv.org``、``nature.com`` 同样会被抬上来，
+    而 CSDN、知乎专栏这类转载页拿不到分。
+    """
+    text = f"{getattr(hit, 'url', '')} {getattr(hit, 'title', '')}".lower()
+    score = sum(1 for hint in _AUTHORITY_HINTS if hint in text)
+    score += sum(2 for tld in _AUTHORITY_TLDS if tld in _domain_of(getattr(hit, "url", "")))
+    return score
+
+
+def _rank_hits(hits: list[Any]) -> list[Any]:
+    """按「一手程度」排序；同分时保留引擎原顺序（sorted 是稳定的）。"""
+    return sorted(hits, key=lambda item: -_authority_score(item))
 
 
 async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> None:
@@ -761,16 +783,30 @@ async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> 
         hits = await provider.search(query, limit=5)
         hits_total += len(hits)
         # 一手来源排前面，再去重：先到先得，避免二手转载占位
-        for hit in sorted(hits, key=lambda item: _source_rank(item.url)):
+        for hit in _rank_hits(hits):
             if hit.url in seen:
                 continue
             seen.add(hit.url)
             pending.append(hit)
 
+    # 二轮补搜（site: 限定）试过两轮，added 均为 0：正则化的域名发现换不来新页面，
+    # 只多两次检索开销，因此撤掉；改进放到排序信号上（_authority_score）。
+    site_pass: dict[str, Any] = {"domains": [], "added": 0}
+
+    # 全局按「一手程度」排序后再取抓取目标：不排序的话，第一条查询命中的
+    # 二手转载会把名额占满，后面几轮搜到的官方文档根本轮不到抓正文。
+    pending = _rank_hits(pending)
+
     # 只抓前几条的正文：摘要当线索，正文才是证据来源；抓不到的退回摘要
     targets = [hit.url for hit in pending[:_FETCH_LIMIT]]
     fetched = await fetch_texts(targets)
     fetched_ok = sum(1 for text in fetched.values() if text)
+
+    # 抓到正文的来源足够时，丢掉「只有摘要」的：摘要页通常是转载，
+    # 放进证据池会把一手来源的引用位挤掉。不足 3 篇时才回退保留摘要。
+    full_text = [hit for hit in pending if fetched.get(hit.url)]
+    if len(full_text) >= 3:
+        pending = full_text
 
     for hit in pending:
         body = fetched.get(hit.url) or ""
@@ -793,6 +829,7 @@ async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> 
             "unique": len(seen) - before,
             "fetched": fetched_ok,
             "fetch_targets": len(targets),
+            "site_pass": site_pass,
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
