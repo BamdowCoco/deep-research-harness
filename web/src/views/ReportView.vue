@@ -6,6 +6,8 @@ import { getReport, type ReportDto } from "../api";
 const route = useRoute();
 const runId = computed(() => route.params.id);
 const offline = ref(false);
+/** 运行存在但还没产出报告（例如排队中、取消在写作之前）。 */
+const missing = ref(false);
 const report = ref<ReportDto | null>(null);
 
 const FALLBACK_MD = `## 结论
@@ -28,9 +30,14 @@ const FALLBACK_CITATIONS = [
 onMounted(async () => {
   try {
     report.value = await getReport(String(runId.value));
-  } catch {
-    offline.value = true;
-    report.value = { markdown: FALLBACK_MD, citations: FALLBACK_CITATIONS, verified_ratio: 0.92 };
+  } catch (e: any) {
+    // 404 = 这次运行还没有报告；其它错误才当成接口不通，退回演示数据
+    if (String(e?.message || "").includes("404")) {
+      missing.value = true;
+    } else {
+      offline.value = true;
+      report.value = { markdown: FALLBACK_MD, citations: FALLBACK_CITATIONS, verified_ratio: 0.92 };
+    }
   }
 });
 
@@ -255,7 +262,10 @@ const rendered = computed(() => {
   </div>
 
   <div class="grid two report-page">
-    <article class="card pad report" v-html="rendered" />
+    <article v-if="rendered" class="card pad report" v-html="rendered" />
+    <article v-else class="card pad report">
+      <div class="hint">{{ missing ? "这次运行还没有产出报告（可能仍在生成，或在写作前就结束了）。" : "报告内容为空。" }}</div>
+    </article>
 
     <aside class="card pad">
       <div class="hint" style="letter-spacing: 0.08em">引用来源</div>
