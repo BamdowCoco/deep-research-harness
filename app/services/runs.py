@@ -335,39 +335,60 @@ async def _supplement_gaps(
             break
 
         base = queries[index_of.get(question, 0)] if queries else question
-        # 换词：加「官方文档」限定，把二手转载挤下去
-        try:
-            hits = await provider.search(f"{base} official documentation", limit=4)
-        except Exception as exc:  # noqa: BLE001 - 单次补搜失败不该中断运行
-            logger.info(
-                "evidence.gap_search_failed", extra={"run_id": run.id, "error": str(exc)}
+        # 换词要真的换：先用问题原句，再用「原检索词 + 官方文档」，两次都不行才补抓既有页面
+        variants = [question, f"{base} official documentation", f"{base} pricing docs"]
+        fresh: list[Any] = []
+        for candidate in variants:
+            try:
+                hits = await provider.search(candidate, limit=5)
+            except Exception as exc:  # noqa: BLE001 - 单次补搜失败不该中断运行
+                logger.info(
+                    "evidence.gap_search_failed",
+                    extra={"run_id": run.id, "error": str(exc)},
+                )
+                continue
+            fresh = [hit for hit in hits if hit.url not in existing_urls][:3]
+            if fresh:
+                break
+
+        if fresh:
+            texts = await fetch_texts([hit.url for hit in fresh])
+            new_sources: list[Source] = []
+            for hit in fresh:
+                existing_urls.add(hit.url)
+                source = Source(
+                    run_id=run.id,
+                    url=hit.url,
+                    title=hit.title,
+                    domain=hit.domain,
+                    text=texts.get(hit.url) or hit.snippet,
+                )
+                session.add(source)
+                new_sources.append(source)
+            await session.flush()
+            stats["new_sources"] += len(new_sources)
+            stats["supplemented"] += 1
+            stats["new_evidence"] += await _extract_for_question(
+                session, run, question, new_sources, seen
             )
             continue
 
-        fresh = [hit for hit in hits if hit.url not in existing_urls][:3]
-        if not fresh:
+        # 没有新 URL，但既有来源里可能只存了摘要：补抓正文后重新抽句
+        all_sources = await get_run_sources(session, run.id)
+        thin = [src for src in all_sources if len(src.text or "") < 200][:3]
+        if not thin:
             continue
-
-        texts = await fetch_texts([hit.url for hit in fresh])
-        new_sources: list[Source] = []
-        for hit in fresh:
-            existing_urls.add(hit.url)
-            source = Source(
-                run_id=run.id,
-                url=hit.url,
-                title=hit.title,
-                domain=hit.domain,
-                text=texts.get(hit.url) or hit.snippet,
+        refetched = await fetch_texts([src.url for src in thin])
+        improved = [src for src in thin if len(refetched.get(src.url) or "") > len(src.text or "")]
+        for src in improved:
+            src.text = refetched[src.url]
+        if improved:
+            await session.flush()
+            stats["refetched"] = int(stats.get("refetched", 0)) + len(improved)
+            stats["supplemented"] += 1
+            stats["new_evidence"] += await _extract_for_question(
+                session, run, question, improved, seen
             )
-            session.add(source)
-            new_sources.append(source)
-        await session.flush()
-
-        stats["supplemented"] += 1
-        stats["new_sources"] += len(new_sources)
-        stats["new_evidence"] += await _extract_for_question(
-            session, run, question, new_sources, seen
-        )
 
     await session.commit()
     return stats
