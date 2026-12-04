@@ -99,6 +99,12 @@ async def list_runs(
     }
 
 
+@router.delete("/{run_id}", status_code=204)
+async def delete_run(run_id: str, session: AsyncSession = Depends(get_session)) -> None:
+    """删除运行及其步骤、来源、证据、报告与审批记录。"""
+    await run_service.delete_run(session, run_id)
+
+
 @router.post("/{run_id}/cancel")
 async def cancel_run(
     run_id: str, session: AsyncSession = Depends(get_session)

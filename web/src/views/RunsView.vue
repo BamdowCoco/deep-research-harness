@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { listRuns, statusLabel, statusTone, toRunRow } from "../api";
+import { deleteRun, listRuns, statusLabel, statusTone, toRunRow } from "../api";
 import { runs as mockRuns } from "../data";
 
 const router = useRouter();
@@ -57,6 +57,16 @@ function open(id: string) {
   router.push(`/runs/${id}`);
 }
 
+async function remove(id: string, topic: string) {
+  if (!window.confirm(`删除「${topic}」？步骤、来源、证据与报告都会一起删掉，不可恢复。`)) return;
+  try {
+    await deleteRun(id);
+    await load();
+  } catch (e: any) {
+    window.alert(e?.message || "删除失败");
+  }
+}
+
 function pct(used: number, max: number) {
   return Math.min(100, Math.round((used / max) * 100));
 }
@@ -96,6 +106,7 @@ function pct(used: number, max: number) {
           <th class="num">预算消耗</th>
           <th class="num">费用</th>
           <th>更新</th>
+          <th class="num">操作</th>
         </tr>
       </thead>
       <tbody>
@@ -112,9 +123,12 @@ function pct(used: number, max: number) {
           </td>
           <td class="num mono">¥{{ (r.costCents / 100).toFixed(2) }}</td>
           <td class="hint">{{ r.updatedAt }}</td>
+          <td class="num">
+            <button class="btn sm danger" @click.stop="remove(r.id, r.topic)">删除</button>
+          </td>
         </tr>
         <tr v-if="!loading && !visible.length">
-          <td colspan="6" class="small" style="padding: 22px 14px; color: var(--muted)">
+          <td colspan="7" class="small" style="padding: 22px 14px; color: var(--muted)">
             没有符合条件的任务。
           </td>
         </tr>

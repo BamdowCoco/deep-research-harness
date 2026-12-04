@@ -1069,6 +1069,36 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         raise
 
 
+async def delete_run(session: AsyncSession, run_id: str) -> None:
+    """删除一次运行及其全部产物。
+
+    子表（步骤 / 来源 / 证据 / 报告 / 审批）在数据库层是 ``ON DELETE CASCADE``，
+    所以删主行即可；同时清掉该运行的断点，避免 checkpoints.db 越积越大。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    :raises AppError: 运行还在进行中（409）——先取消再删，避免删掉正在写的行。
+    """
+    run = await get_run(session, run_id)
+    running = {
+        RunStatus.QUEUED,
+        RunStatus.PLANNING,
+        RunStatus.RUNNING,
+        RunStatus.WAITING_APPROVAL,
+    }
+    if run.status in running:
+        raise AppError(
+            ErrorCode.CONFLICT,
+            "运行进行中，请先取消再删除",
+            status_code=409,
+            detail={"hint": "cancel"},
+        )
+
+    await session.delete(run)
+    await session.commit()
+    await _drop_checkpoint(run_id)
+
+
 async def _drop_checkpoint(run_id: str) -> None:
     """删除该运行在 checkpointer 里的断点。
 

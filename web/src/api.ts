@@ -134,6 +134,15 @@ export async function createRun(
   return res.json();
 }
 
+/** 删除运行（及其步骤、来源、证据、报告、审批）。进行中的运行会返回 409。 */
+export async function deleteRun(id: string): Promise<void> {
+  const res = await fetch(`${API}/runs/${id}`, { method: "DELETE" });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.message || `HTTP ${res.status}`);
+  }
+}
+
 /** 请求取消：排队/待审批立即生效，运行中在下一个节点边界生效。 */
 export async function cancelRun(id: string): Promise<RunDto> {
   const res = await fetch(`${API}/runs/${id}/cancel`, { method: "POST" });

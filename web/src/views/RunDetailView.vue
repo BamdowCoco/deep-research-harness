@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import {
   cancelRun,
   decideApproval,
+  deleteRun,
   getRun,
   isTerminal,
   listApprovals,
@@ -139,6 +140,16 @@ onUnmounted(() => {
   window.clearTimeout(refreshTimer);
 });
 
+async function removeRun() {
+  if (!window.confirm(`删除「${run.value.topic}」？步骤、来源、证据与报告都会一起删掉，不可恢复。`)) return;
+  try {
+    await deleteRun(String(route.params.id));
+    router.push("/");
+  } catch (e: any) {
+    cancelError.value = e?.message || "删除失败";
+  }
+}
+
 async function decide(approved: boolean) {
   if (!pending.value || deciding.value) return;
   deciding.value = true;
@@ -189,6 +200,7 @@ const canCancel = computed(() => !isTerminal(run.value.status) && cancelState.va
     </div>
     <div class="actions">
       <button class="btn ghost" @click="router.push('/')">返回列表</button>
+      <button class="btn ghost" @click="removeRun">删除</button>
       <button class="btn danger" :disabled="!canCancel" @click="requestCancel">
         {{ cancelState === "requesting" ? "请求中…" : cancelState === "requested" ? "已请求取消" : "取消运行" }}
       </button>
