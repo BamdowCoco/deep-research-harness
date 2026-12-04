@@ -474,10 +474,15 @@ async def _stage_planner(
 
 async def _stage_search(session: AsyncSession, run: Run, questions: list[str]) -> None:
     """节点：逐子问题检索，按 URL 去重落 ``sources``。"""
+    from app.services.settings import get_row
+
     await check_budget(session, run)
     seq = await _next_seq(session, run.id)
     run.used_steps = seq
-    provider = get_search_provider()
+    row = await get_row(session)
+    # 调试模式一律走 mock：它的定义就是「不依赖外部服务跑通流程」
+    search_name = "mock" if row.debug_mode else (row.search_provider or None)
+    provider = get_search_provider(search_name)
     t0 = time.perf_counter()
     seen: set[str] = {s.url for s in await get_run_sources(session, run.id)}
     before = len(seen)

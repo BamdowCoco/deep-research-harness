@@ -1,0 +1,16 @@
+# SearXNG 本地实例配置。
+#
+# 只改一件事：打开 JSON 格式。SearXNG 默认只输出 HTML，
+# 不带 format=json 时会返回 403，程序化检索就被挡在门外。
+use_default_settings: true
+
+# 本地开发实例：新版 SearXNG 拒绝使用默认的 ultrasecretkey，否则直接退出。
+# 换部署环境时改成随机值（openssl rand -hex 32）。
+server:
+  secret_key: "dev-only-change-me-3f9c1a72b45e"
+
+search:
+  formats:
+    - html
+    - json
+  safe_search: 0

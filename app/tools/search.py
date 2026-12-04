@@ -92,12 +92,15 @@ class SearxngSearch:
         return hits
 
 
-def get_search_provider() -> SearchProvider:
-    """按配置选搜索实现：``searxng`` 走 HTTP，其余一律 mock。
+def get_search_provider(provider: str | None = None) -> SearchProvider:
+    """按名字选搜索实现：``searxng`` 走 HTTP，其余一律 mock。
 
+    :param provider: ``mock`` / ``searxng``；为 ``None`` 时退回环境变量配置。
+        设置页改的检索源存在数据库里，调用方要把值传进来——否则改了也不生效。
     :return: 满足 ``SearchProvider`` 协议的实例。
     """
     settings = get_settings()
-    if settings.search_provider == "searxng":
+    name = (provider or settings.search_provider or "mock").lower()
+    if name == "searxng":
         return SearxngSearch(settings.searxng_base_url)
     return MockSearch()

@@ -88,14 +88,14 @@ a:hover { text-decoration: underline; }
 
 .btn {
   border: 1px solid var(--line); background: #fff; color: var(--ink);
-  border-radius: 8px; padding: 10px 14px; min-height: 44px; font: 500 13px inherit; cursor: pointer; white-space: nowrap;
+  border-radius: 8px; padding: 7px 13px; min-height: 36px; font: 500 13px inherit; cursor: pointer; white-space: nowrap;
 }
 .btn:hover { border-color: #c3c9d4; }
 .btn.primary { background: var(--indigo); border-color: var(--indigo); color: #fff; }
 .btn.primary:hover { background: #4338ca; }
 .btn.danger { color: var(--red); border-color: #f2c3bf; }
 .btn.ghost { background: transparent; }
-.btn.sm { padding: 8px 10px; min-height: 34px; font-size: 12px; border-radius: 6px; }
+.btn.sm { padding: 5px 9px; min-height: 30px; font-size: 12px; border-radius: 6px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .pill {
