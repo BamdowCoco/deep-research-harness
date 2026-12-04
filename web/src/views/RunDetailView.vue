@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { cancelRun, getRun, isTerminal, openRunEvents, statusLabel, statusTone } from "../api";
+import {
+  cancelRun,
+  decideApproval,
+  getRun,
+  isTerminal,
+  listApprovals,
+  openRunEvents,
+  statusLabel,
+  statusTone,
+  type ApprovalDto,
+} from "../api";
 import { runs as mockRuns, steps as mockSteps } from "../data";
 
 const route = useRoute();
@@ -14,7 +24,11 @@ const cancelState = ref<"idle" | "requesting" | "requested" | "error">("idle");
 const cancelError = ref("");
 const offline = ref(false);
 const live = ref(false);
+const pending = ref<ApprovalDto | null>(null);
+const deciding = ref(false);
+const decideError = ref("");
 let unsubscribe: (() => void) | null = null;
+let refreshTimer: number | undefined;
 
 function summarize(output: any): string {
   if (!output) return "";
@@ -48,8 +62,8 @@ function applyDto(dto: any) {
     maxCostCents: dto.max_cost_cents,
     error: dto.error,
     cancelRequested: dto.cancel_requested,
-    updatedAt: dto.created_at
-      ? new Date(dto.created_at).toLocaleString("zh-CN", { hour12: false })
+    updatedAt: (dto.updated_at || dto.created_at)
+      ? new Date(dto.updated_at || dto.created_at).toLocaleString("zh-CN", { hour12: false })
       : "—",
     sandbox: dto.allow_code ?? false,
   };
@@ -68,16 +82,49 @@ function applyDto(dto: any) {
   selected.value = keep || stepList.value[stepList.value.length - 1] || selected.value;
 }
 
+/** 重新拉一次详情；运行进入终态时顺手关掉 SSE。 */
+async function loadDetail() {
+  const dto = await getRun(String(route.params.id));
+  applyDto(dto);
+  if (dto.status === "waiting_approval") {
+    await loadPendingApproval();
+  } else {
+    pending.value = null;
+  }
+  if (isTerminal(dto.status) && live.value) {
+    live.value = false;
+    unsubscribe?.();
+    unsubscribe = null;
+  }
+  return dto;
+}
+
+/** SSE 只是「有变化」的信号，真正的数据还是会话外再拉一次，避免前端拼状态。 */
+function scheduleRefresh() {
+  window.clearTimeout(refreshTimer);
+  refreshTimer = window.setTimeout(() => {
+    loadDetail().catch(() => {});
+  }, 250);
+}
+
+async function loadPendingApproval() {
+  try {
+    const list = await listApprovals();
+    pending.value = list.find((a) => a.run_id === String(route.params.id)) || null;
+  } catch {
+    pending.value = null;
+  }
+}
+
 onMounted(async () => {
   try {
-    const dto = await getRun(String(route.params.id));
-    applyDto(dto);
+    const dto = await loadDetail();
     if (!isTerminal(dto.status)) {
       live.value = true;
       unsubscribe = openRunEvents(
         String(route.params.id),
-        () => {},
-        () => window.location.reload(),
+        () => scheduleRefresh(),
+        () => scheduleRefresh(),
       );
     }
   } catch {
@@ -85,7 +132,26 @@ onMounted(async () => {
   }
 });
 
-onUnmounted(() => unsubscribe?.());
+onUnmounted(() => {
+  unsubscribe?.();
+  window.clearTimeout(refreshTimer);
+});
+
+async function decide(approved: boolean) {
+  if (!pending.value || deciding.value) return;
+  deciding.value = true;
+  decideError.value = "";
+  try {
+    await decideApproval(pending.value.id, approved);
+    pending.value = null;
+    await loadDetail();
+  } catch (e: any) {
+    decideError.value = e?.message || "处理失败";
+    await loadDetail();
+  } finally {
+    deciding.value = false;
+  }
+}
 
 async function requestCancel() {
   cancelState.value = "requesting";
@@ -161,6 +227,20 @@ function nodeLabel(status: string) {
   <div v-if="cancelError" class="card pad" style="border-color: #f2c3bf; background: #fdecea; margin-bottom: 12px">
     <b style="color: #b42318">取消失败</b>
     <div class="hint" style="margin-top: 4px">{{ cancelError }}</div>
+  </div>
+
+  <div v-if="pending" class="card pad" style="border-color: #f0d5a6; background: #fdf4e3; margin-bottom: 12px">
+    <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px">
+      <b style="color: #a15c07">等待确认：这段代码要在沙箱里执行</b>
+      <span class="hint">执行前必须有人点一次</span>
+    </div>
+    <pre class="code" style="margin-top: 10px">{{ pending.code }}</pre>
+    <div style="display: flex; gap: 8px; margin-top: 10px; align-items: center">
+      <button class="btn primary" :disabled="deciding" @click="decide(true)">批准执行</button>
+      <button class="btn danger" :disabled="deciding" @click="decide(false)">拒绝</button>
+      <RouterLink class="btn ghost" :to="`/runs/${run.id}/sandbox`">查看沙箱记录</RouterLink>
+    </div>
+    <div v-if="decideError" class="hint" style="color: #b42318; margin-top: 6px">{{ decideError }}</div>
   </div>
 
   <div class="tabs">

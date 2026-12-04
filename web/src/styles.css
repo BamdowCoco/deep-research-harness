@@ -69,6 +69,7 @@ a:hover { text-decoration: underline; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .page-head h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
 .page-head .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.page-head > div:first-child { flex: 1 1 260px; min-width: 0; }
 .page-head .actions { display: flex; gap: 8px; }
 
 /* ---------- 基础件 ---------- */

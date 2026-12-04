@@ -18,6 +18,7 @@ export interface RunDto {
   allow_code: boolean;
   error: string | null;
   created_at: string | null;
+  updated_at: string | null;
 }
 
 export interface StepDto {
@@ -164,7 +165,9 @@ export function toRunRow(dto: RunDto) {
     maxTokens: dto.max_tokens,
     costCents: dto.cost_cents,
     maxCostCents: dto.max_cost_cents,
-    updatedAt: dto.created_at ? new Date(dto.created_at).toLocaleString("zh-CN", { hour12: false }) : "—",
+    updatedAt: (dto.updated_at || dto.created_at)
+      ? new Date((dto.updated_at || dto.created_at) as string).toLocaleString("zh-CN", { hour12: false })
+      : "—",
     sandbox: dto.allow_code,
     error: dto.error,
   };

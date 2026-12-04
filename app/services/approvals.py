@@ -83,6 +83,19 @@ async def decide(
     if run is not None:
         from sqlalchemy import func
 
+        # 审批步骤本身也要落成结果，否则页面上会一直显示「待确认」
+        step = (
+            await session.execute(
+                select(RunStep)
+                .where(RunStep.run_id == run.id, RunStep.node == "approval")
+                .order_by(RunStep.seq.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if step is not None:
+            step.status = "approved" if approved else "rejected"
+            step.output = {**(step.output or {}), "approved": approved, "approver": approver_id}
+
         last_seq = (
             await session.execute(select(func.max(RunStep.seq)).where(RunStep.run_id == run.id))
         ).scalar() or 0

@@ -35,6 +35,15 @@ class CreateRunIn(BaseModel):
     allow_code: bool = False
 
 
+def _updated_at(run: Run) -> str | None:
+    """最后一次状态变化的时间：结束 > 开始 > 创建。
+
+    ``created_at`` 是排队时间，运行跑完几秒后它就不代表「更新」了。
+    """
+    moment = run.finished_at or run.started_at or run.created_at
+    return moment.isoformat() if moment else None
+
+
 def _serialize(run: Run) -> dict[str, Any]:
     return {
         "id": run.id,
@@ -50,6 +59,7 @@ def _serialize(run: Run) -> dict[str, Any]:
         "cancel_requested": run.cancel_requested,
         "error": run.error,
         "created_at": run.created_at.isoformat() if run.created_at else None,
+        "updated_at": _updated_at(run),
     }
 
 

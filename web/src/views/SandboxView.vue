@@ -28,7 +28,7 @@ const pending = computed(() => approvals.value.find((a) => a.run_id === runId.va
 const records = computed(() =>
   steps.value
     .filter((s) => s.node === "approval" || s.node === "sandbox")
-    .sort((a, b) => a.seq - b.seq),
+    .sort((a, b) => b.seq - a.seq),
 );
 
 const lastSandbox = computed(() => [...records.value].reverse().find((s) => s.node === "sandbox") || null);
@@ -52,16 +52,17 @@ const stdoutText = computed(() => {
 });
 
 function tone(status: string) {
-  if (status === "ok") return "ok";
-  if (status === "waiting") return "warn";
-  if (status === "skipped") return "warn";
-  if (status === "failed") return "bad";
+  if (status === "ok" || status === "approved") return "ok";
+  if (status === "waiting" || status === "skipped") return "warn";
+  if (status === "rejected" || status === "failed") return "bad";
   return "";
 }
 
 function label(status: string) {
   if (status === "ok") return "已执行";
   if (status === "waiting") return "待确认";
+  if (status === "approved") return "已批准";
+  if (status === "rejected") return "已拒绝";
   if (status === "skipped") return "已跳过";
   if (status === "failed") return "失败";
   return status;
@@ -77,7 +78,11 @@ function describe(s: any): string {
   if (out.evidence_count !== undefined) {
     return `evidence ${out.evidence_count} · 均值 ${out.mean_relevance}`;
   }
-  if (s.node === "approval" && s.status === "waiting") return "等待人工确认";
+  if (s.node === "approval") {
+    if (s.status === "waiting") return "等待人工确认";
+    if (s.status === "approved") return `已批准${out.approver ? `（${out.approver}）` : ""}`;
+    if (s.status === "rejected") return `已拒绝${out.approver ? `（${out.approver}）` : ""}`;
+  }
   return "—";
 }
 
@@ -177,7 +182,7 @@ onMounted(reload);
       <div class="card">
         <table>
           <thead>
-            <tr><th class="num">#</th><th>节点</th><th>状态</th><th class="num">耗时</th><th>说明</th></tr>
+            <tr><th class="num">#</th><th>节点</th><th>状态</th><th class="num">耗时</th><th>说明（最新在上）</th></tr>
           </thead>
           <tbody>
             <tr v-for="s in records" :key="s.seq">
