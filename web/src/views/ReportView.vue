@@ -37,6 +37,59 @@ onMounted(async () => {
 const citations = computed(() => report.value?.citations ?? []);
 const ratio = computed(() => Math.round((report.value?.verified_ratio ?? 0) * 100));
 
+/** 按钮的短暂反馈：'' 正常 / 'done' 成功 / 'fail' 失败。 */
+const actionState = ref<"" | "done" | "fail">("");
+let actionTimer: number | undefined;
+
+function flash(state: "done" | "fail") {
+  actionState.value = state;
+  window.clearTimeout(actionTimer);
+  actionTimer = window.setTimeout(() => (actionState.value = ""), 1600);
+}
+
+/**
+ * 导出 Markdown。
+ *
+ * 导出的是后端返回的完整 markdown（含「证据清单」），与页面上隐藏那一段不冲突：
+ * 页面为了不重复展示来源而省掉它，文件里要保留，读者脱离系统时也能追到出处。
+ */
+function exportMarkdown() {
+  const md = report.value?.markdown ?? "";
+  if (!md) return;
+  const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `report-${runId.value}.md`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  flash("done");
+}
+
+/** 复制引用：每行一条，便于贴进文档或工单。 */
+async function copyCitations() {
+  const lines = citations.value.map((c) => `[${c.n}] ${c.title || c.url} ${c.url}`.trim());
+  if (!lines.length) return;
+  const text = lines.join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    flash("done");
+  } catch {
+    // 非安全上下文（http）没有 clipboard API，退回 textarea + execCommand。
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    flash(ok ? "done" : "fail");
+  }
+}
+
 function esc(text: string): string {
   return text.replace(
     /[&<>"]/g,
@@ -150,8 +203,12 @@ const rendered = computed(() => {
       <div class="sub">引用编号可点；校验通过 {{ ratio }}%（{{ citations.length }} 条引用）。</div>
     </div>
     <div class="actions">
-      <button class="btn ghost">导出 Markdown</button>
-      <button class="btn primary">复制引用</button>
+      <button class="btn ghost" :disabled="!report" @click="exportMarkdown">
+        {{ actionState === "done" ? "已导出" : "导出 Markdown" }}
+      </button>
+      <button class="btn primary" :disabled="!citations.length" @click="copyCitations">
+        {{ actionState === "fail" ? "复制失败" : actionState === "done" ? "已复制" : "复制引用" }}
+      </button>
     </div>
   </div>
 

@@ -209,3 +209,66 @@ export function openRunEvents(
   });
   return () => source.close();
 }
+
+export interface EvalRow {
+  id: string;
+  cat: string;
+  topic: string;
+  run_id: string;
+  status: string;
+  elapsed_ms: number;
+  steps: number;
+  sources: number;
+  evidence: number;
+  citations: number;
+  verified_ratio: number;
+  cost_cents: number;
+  tokens: number;
+  meets_expectation: boolean;
+}
+
+export interface EvalSummary {
+  total: number;
+  completed: number;
+  completion_rate: number;
+  verified_ratio_mean: number;
+  citations_mean: number;
+  expectation_rate: number;
+  cost_cents_mean: number;
+  tokens_mean: number;
+  latency_p50_ms: number;
+  latency_p95_ms: number;
+  by_category: Record<string, { total: number; completed: number; citations: number }>;
+}
+
+export interface SandboxStats {
+  calls: number;
+  blocked: number;
+  skipped: number;
+  block_rate: number;
+  success_rate: number;
+}
+
+export interface EvalSuite {
+  available: boolean;
+  file?: string;
+  generated_at?: string;
+  hint?: string;
+  rows: EvalRow[];
+  summary: EvalSummary;
+  sandbox: SandboxStats;
+}
+
+/** 最近一次评测集结果；没跑过时 available = false。 */
+export async function getEvalLatest(): Promise<EvalSuite> {
+  const res = await fetch(`${API}/evals/latest`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+/** 库内历史运行的汇总（不依赖评测集）。 */
+export async function getEvalOverview(): Promise<Omit<EvalSuite, "available">> {
+  const res = await fetch(`${API}/evals/overview`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}

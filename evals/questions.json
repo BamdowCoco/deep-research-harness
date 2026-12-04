@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "note": "20 题评测集：覆盖『有明确答案 / 需多源对比 / 证据稀薄』三类。cat 决定看哪类指标，expect_min_citations 是人工给的及格线（低于它说明取证不足）。",
+  "questions": [
+    { "id": "q01", "cat": "factoid", "topic": "Qdrant 的内存占用与适用规模", "expect_min_citations": 3 },
+    { "id": "q02", "cat": "factoid", "topic": "pgvector 在千万级向量下的查询延迟", "expect_min_citations": 3 },
+    { "id": "q03", "cat": "factoid", "topic": "Milvus 的存算分离架构", "expect_min_citations": 3 },
+    { "id": "q04", "cat": "factoid", "topic": "SearXNG 自托管检索的部署成本", "expect_min_citations": 3 },
+    { "id": "q05", "cat": "factoid", "topic": "LangGraph 中断与恢复的机制", "expect_min_citations": 3 },
+    { "id": "q06", "cat": "factoid", "topic": "MySQL SKIP LOCKED 做任务队列的适用边界", "expect_min_citations": 3 },
+    { "id": "q07", "cat": "factoid", "topic": "引用校验（citation verification）的常见做法", "expect_min_citations": 3 },
+
+    { "id": "q08", "cat": "compare", "topic": "Qdrant、Milvus、pgvector 的成本与召回对比", "expect_min_citations": 4 },
+    { "id": "q09", "cat": "compare", "topic": "RAG 与长上下文方案在企业知识库上的取舍", "expect_min_citations": 4 },
+    { "id": "q10", "cat": "compare", "topic": "BM25 与向量检索的混合排序效果差异", "expect_min_citations": 4 },
+    { "id": "q11", "cat": "compare", "topic": "本地沙箱与容器沙箱的安全性对比", "expect_min_citations": 4 },
+    { "id": "q12", "cat": "compare", "topic": "轮询队列与消息队列在任务调度上的差别", "expect_min_citations": 4 },
+    { "id": "q13", "cat": "compare", "topic": "规则写作与模型写作在可核查率上的差异", "expect_min_citations": 4 },
+    { "id": "q14", "cat": "compare", "topic": "同步执行与 worker 异步执行对接口契约的影响", "expect_min_citations": 4 },
+
+    { "id": "q15", "cat": "sparse", "topic": "2031 年企业知识库的形态", "expect_min_citations": 2 },
+    { "id": "q16", "cat": "sparse", "topic": "某公司内部检索系统的迁移经验", "expect_min_citations": 2 },
+    { "id": "q17", "cat": "sparse", "topic": "多模态 RAG 在小语种上的评测结果", "expect_min_citations": 2 },
+    { "id": "q18", "cat": "sparse", "topic": "边缘设备上运行重排模型的可行性", "expect_min_citations": 2 },
+    { "id": "q19", "cat": "sparse", "topic": "完全离线环境下的检索增强方案", "expect_min_citations": 2 },
+    { "id": "q20", "cat": "sparse", "topic": "面向审计的 Agent 行为留痕标准", "expect_min_citations": 2 }
+  ]
+}
