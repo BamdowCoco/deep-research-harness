@@ -55,7 +55,12 @@ async def main(interval_seconds: float = 1.0) -> None:
 
     last_recover = time.monotonic()
     while True:
-        worked = await run_once()
+        try:
+            worked = await run_once()
+        except Exception as exc:  # noqa: BLE001 - 单条任务失败不能拖死整个 worker
+            # 运行失败已经在 execute_run 里落成 failed 终态，这里只保证进程继续消费下一条
+            logger.error("worker.run_failed", extra={"error": str(exc)})
+            worked = False
         if not worked:
             await asyncio.sleep(interval_seconds)
 
