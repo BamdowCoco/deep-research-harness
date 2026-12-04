@@ -267,13 +267,17 @@ const canCancel = computed(() => !isTerminal(run.value.status) && cancelState.va
             v-for="s in reversedSteps"
             :key="s.seq"
             class="row"
-            :style="selected.seq === s.seq ? 'background:#f8faff' : ''"
+            :class="{ 'row-live': s.status === 'running' }"
+            :style="s.status === 'running' ? '' : selected.seq === s.seq ? 'background:#f8faff' : ''"
             @click="selected = s"
           >
             <td class="num mono">{{ s.seq }}</td>
             <td class="mono">{{ s.node }}</td>
             <td><span class="pill" :class="stepTone(s.status)"><i class="dot" />{{ stepLabel(s.status) }}</span></td>
-            <td class="num mono">{{ s.ms ? s.ms + "ms" : "—" }}</td>
+            <td class="num mono">
+              <span v-if="s.status === 'running'" class="hint">进行中…</span>
+              <span v-else>{{ s.ms ? s.ms + "ms" : "—" }}</span>
+            </td>
             <td class="num mono">{{ s.tokens || "—" }}</td>
             <td class="small">{{ s.summary }}</td>
           </tr>

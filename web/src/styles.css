@@ -104,6 +104,13 @@ a:hover { text-decoration: underline; }
 }
 .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pill.run { background: var(--indigo-soft); color: var(--indigo); }
+
+/* 运行中的节点：呼吸点 + 行底色流动，让「还在跑」和「停住了」一眼可分 */
+@keyframes pulse-dot { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.75); } }
+@keyframes row-shimmer { 0% { background-position: 0% 0; } 100% { background-position: 200% 0; } }
+.pill.run.live .dot,
+.pill.run .dot { animation: pulse-dot 1.2s ease-in-out infinite; }
+tr.row-live > td { background: linear-gradient(90deg, #f8f9ff 25%, #eef0ff 50%, #f8f9ff 75%); background-size: 200% 100%; animation: row-shimmer 1.8s linear infinite; }
 .pill.ok { background: var(--green-soft); color: var(--green); }
 .pill.warn { background: var(--amber-soft); color: var(--amber); }
 .pill.bad { background: var(--red-soft); color: var(--red); }

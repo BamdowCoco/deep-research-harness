@@ -21,8 +21,14 @@ from app.graph.budget import estimate_tokens
 logger = get_logger(__name__)
 
 PROMPT = """把研究课题拆成 3–5 个可检索的子问题，只输出 JSON：
-{"questions": ["...", "..."]}
-要求：子问题之间不重叠，覆盖对象、维度、时间范围；不要问“是什么”，要能搜到证据。"""
+{"questions": [{"question": "给读者看的完整问题", "query": "拿去搜索引擎的短关键词"}]}
+
+要求：
+- question 之间不重叠，覆盖对象、维度、时间范围；
+- query 必须是 2–8 个词的关键词组合，不要整句、不要问号，专有名词保留；
+  例如 question=「Qdrant 与 Milvus 的最低硬件配置差异」，
+  query=「qdrant milvus minimum hardware requirements」；
+- 只输出 JSON，不要解释。"""
 
 
 def rule_plan(topic: str) -> list[str]:
@@ -46,13 +52,13 @@ def rule_plan(topic: str) -> list[str]:
 
 async def llm_plan(
     topic: str, llm: tuple[str, str, str] | None = None
-) -> tuple[list[str] | None, int]:
+) -> tuple[list[dict[str, str]] | None, int]:
     """让模型拆题。
 
     :param topic: 研究课题。
     :param llm: ``(base_url, api_key, model)``；``None`` 表示这次运行不调模型
         （调试模式或未配置），直接返回 ``(None, 0)`` 由调用方走规则拆题。
-    :return: ``(子问题列表, token 用量)``；网络失败或 JSON 非法同样返回 ``(None, 0)``。
+    :return: ``([{question, query}], token 用量)``；网络失败或 JSON 非法返回 ``(None, 0)``。
     """
     settings = get_settings()
     if llm is None:
@@ -77,26 +83,52 @@ async def llm_plan(
             payload: dict[str, Any] = response.json()
         content = payload["choices"][0]["message"]["content"]
         data: dict[str, Any] = json.loads(content)
-        questions = [str(q).strip() for q in data.get("questions", []) if str(q).strip()]
-        if not questions:
+        items = _normalize_plan(data.get("questions") or [])
+        if not items:
             return None, 0
         tokens = int((payload.get("usage") or {}).get("total_tokens") or 0)
-        return questions[:5], tokens or estimate_tokens(PROMPT, topic, content)
+        return items[:5], tokens or estimate_tokens(PROMPT, topic, content)
     except Exception as exc:  # noqa: BLE001 - 任何异常都回退规则
         logger.warning("planner.llm_failed", extra={"error": str(exc)})
         return None, 0
 
 
+def _normalize_plan(raw: list[Any]) -> list[dict[str, str]]:
+    """把模型输出规整成 ``[{question, query}]``。
+
+    兼容两种写法：字符串（旧格式 / 模型偷懒）与对象（新格式）。
+    缺少 ``query`` 时退回 ``question``，保证后续检索总有关键词可用。
+
+    :param raw: 模型返回的 ``questions`` 数组。
+    :return: 规整后的列表，可能为空。
+    """
+    items: list[dict[str, str]] = []
+    for entry in raw:
+        if isinstance(entry, str):
+            text = entry.strip()
+            if text:
+                items.append({"question": text, "query": text})
+            continue
+        if not isinstance(entry, dict):
+            continue
+        question = str(entry.get("question") or "").strip()
+        query = str(entry.get("query") or "").strip()
+        if not question and not query:
+            continue
+        items.append({"question": question or query, "query": query or question})
+    return items
+
+
 async def plan_questions(
     topic: str, llm: tuple[str, str, str] | None = None
-) -> tuple[list[str], int]:
+) -> tuple[list[dict[str, str]], int]:
     """拆题入口：优先模型，失败回退规则。
 
     :param topic: 研究课题。
     :param llm: ``(base_url, api_key, model)``，为 ``None`` 时走规则拆题。
-    :return: ``(子问题列表, token 用量)``；规则拆题时 token 为 0。不会返回空列表。
+    :return: ``([{question, query}], token 用量)``；规则拆题时 token 为 0，不会返回空列表。
     """
     planned, tokens = await llm_plan(topic, llm)
     if planned:
         return planned, tokens
-    return rule_plan(topic), 0
+    return [{"question": q, "query": q} for q in rule_plan(topic)], 0

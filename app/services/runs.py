@@ -25,8 +25,8 @@ from app.tools.search import get_search_provider
 
 logger = get_logger(__name__)
 
-#: 每次运行最多抓几篇正文：再多就慢，而且证据通常集中在头部几篇。
-_FETCH_LIMIT = 6
+#: 每次运行最多抓几篇正文。官方文档优先，扩到 10 篇以提高证据密度。
+_FETCH_LIMIT = 10
 
 _TERMINAL_STATUSES = {
     RunStatus.COMPLETED,
@@ -239,7 +239,7 @@ async def _judge_evidence(
 
     for question in questions:
         for source in sources:
-            for quote, score in extract_quotes(source.text or "", question, limit=1):
+            for quote, score in extract_quotes(source.text or "", question, limit=2):
                 key = dedup_key(quote)
                 if key in seen:
                     continue
@@ -274,7 +274,7 @@ async def _write_report(
     :return: ``(report, citations, source_id -> 原文)``。
     """
     from app.graph.report import build_report
-    from app.graph.writer import llm_write_report
+    from app.graph.writer import llm_write_report, renumber_citations
 
     rows = (
         await session.execute(
@@ -312,18 +312,20 @@ async def _write_report(
         )
         if written is not None:
             markdown, used = written
-            # 只保留正文真正引用到的证据；模型一条都没标时说不上「可核查」，按失败处理
-            chosen = [item for item in evidences if item["n"] in used] if used else []
-            if chosen:
+            # 只保留正文真正引用到的证据；重排成 1..k，正文里的编号同步改
+            valid = {item["n"] for item in evidences if item["n"] in used}
+            if valid:
+                markdown, mapping = renumber_citations(markdown, valid)
+                by_old = {item["n"]: item for item in evidences}
                 citations = [
                     {
-                        "n": item["n"],
-                        "quote": item["quote"],
-                        "url": item["url"],
-                        "title": item["title"],
-                        "source_id": item["source_id"],
+                        "n": new_n,
+                        "quote": by_old[old_n]["quote"],
+                        "url": by_old[old_n]["url"],
+                        "title": by_old[old_n]["title"],
+                        "source_id": by_old[old_n]["source_id"],
                     }
-                    for item in chosen
+                    for old_n, new_n in sorted(mapping.items(), key=lambda pair: pair[1])
                 ]
             else:
                 markdown = ""
@@ -489,47 +491,122 @@ async def _has_pending_approval(session: AsyncSession, run_id: str) -> bool:
     return int(count) > 0
 
 
+async def _start_step(session: AsyncSession, run: Run, node: str) -> RunStep:
+    """先落一条 ``running`` 步骤，让界面立刻看到「这一步在做」。
+
+    以前只在节点结束时写步骤，长节点（检索、抓取、写作）执行期间界面没有任何变化，
+    用户会以为卡住。先写 running、结束再改成 ok，代价只是一次 UPDATE。
+
+    :param session: 数据库会话。
+    :param run: 当前运行。
+    :param node: 节点名。
+    :return: 已提交的步骤对象。
+    """
+    seq = await _next_seq(session, run.id)
+    step = RunStep(run_id=run.id, seq=seq, node=node, status="running", output=None)
+    session.add(step)
+    run.used_steps = seq
+    await session.commit()
+    await session.refresh(step)
+    return step
+
+
+async def _finish_step(
+    session: AsyncSession,
+    step: RunStep,
+    *,
+    output: dict[str, Any] | None = None,
+    latency_ms: int | None = None,
+    status: str = "ok",
+) -> None:
+    """把 running 步骤收尾成终态。"""
+    step.status = status
+    step.output = output
+    step.latency_ms = latency_ms
+    await session.commit()
+
+
+async def _mark_interrupted(session: AsyncSession, run_id: str) -> None:
+    """把上次崩溃遗留的 ``running`` 步骤标成 ``interrupted``。
+
+    不标的话，续跑时界面会一直显示一条永远不动的「运行中」。
+    """
+    from sqlalchemy import update
+
+    await session.execute(
+        update(RunStep)
+        .where(RunStep.run_id == run_id, RunStep.status == "running")
+        .values(status="interrupted")
+    )
+    await session.commit()
+
+
 async def _stage_planner(
     session: AsyncSession, run: Run, llm: tuple[str, str, str] | None
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
     """节点：拆题，并记账 token 与费用。
 
     :param session: 数据库会话。
     :param run: 当前运行。
     :param llm: 模型配置；``None`` 表示走规则拆题（调试模式或未配置）。
-    :return: 子问题列表。
+    :return: ``(问题原句列表, 检索词列表)``——原句给读者看，短词拿去搜。
     """
     await check_budget(session, run)
-    seq = await _next_seq(session, run.id)
-    run.used_steps = seq
+    step = await _start_step(session, run, "planner")
     t0 = time.perf_counter()
-    questions, tokens = await plan_questions(run.topic, llm)
+    plan, tokens = await plan_questions(run.topic, llm)
+    questions = [item["question"] for item in plan]
+    queries = [item["query"] for item in plan]
     cost_cents = tokens_to_cents(tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens)
     run.used_tokens += tokens
     run.used_cost_cents += cost_cents
-    session.add(
-        RunStep(
-            run_id=run.id,
-            seq=seq,
-            node="planner",
-            status="ok",
-            latency_ms=int((time.perf_counter() - t0) * 1000),
-            tokens=tokens,
-            cost_cents=cost_cents,
-            output={"questions": questions, "tokens": tokens, "cost_cents": cost_cents},
-        )
+    step.tokens = tokens
+    step.cost_cents = cost_cents
+    await _finish_step(
+        session,
+        step,
+        output={
+            "questions": questions,
+            "queries": queries,
+            "tokens": tokens,
+            "cost_cents": cost_cents,
+        },
+        latency_ms=int((time.perf_counter() - t0) * 1000),
     )
-    await session.commit()
-    return questions
+    return questions, queries
 
 
-async def _stage_search(session: AsyncSession, run: Run, questions: list[str]) -> None:
-    """节点：逐子问题检索，按 URL 去重落 ``sources``。"""
+#: 一手来源优先：官方文档 / 代码仓 / 论文，比二手转载的摘要可信得多。
+_OFFICIAL_DOMAINS = (
+    "qdrant.tech",
+    "milvus.io",
+    "zilliz.com",
+    "docs.",
+    "github.com",
+    "arxiv.org",
+    "openai.com",
+    "postgresql.org",
+)
+
+
+def _source_rank(url: str) -> int:
+    """域名排序权重：越小越靠前。非一手来源排最后。"""
+    lowered = url.lower()
+    for index, domain in enumerate(_OFFICIAL_DOMAINS):
+        if domain in lowered:
+            return index
+    return len(_OFFICIAL_DOMAINS)
+
+
+async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> None:
+    """节点：逐条检索词去搜，按 URL 去重落 ``sources``。
+
+    :param queries: 短检索词列表（由 planner 产出），不是问题原句。
+    """
     from app.services.settings import get_row
 
     await check_budget(session, run)
-    seq = await _next_seq(session, run.id)
-    run.used_steps = seq
+    step = await _start_step(session, run, "search")
     row = await get_row(session)
     # 调试模式一律走 mock：它的定义就是「不依赖外部服务跑通流程」
     search_name = "mock" if row.debug_mode else (row.search_provider or None)
@@ -541,9 +618,11 @@ async def _stage_search(session: AsyncSession, run: Run, questions: list[str]) -
     # 先把命中攒起来：正文要挑一部分抓，不能边搜边写库（抓取是并发的）
     pending: list[Any] = []
     hits_total = 0
-    for question in questions:
-        for hit in await provider.search(question, limit=5):
-            hits_total += 1
+    for query in queries:
+        hits = await provider.search(query, limit=5)
+        hits_total += len(hits)
+        # 一手来源排前面，再去重：先到先得，避免二手转载占位
+        for hit in sorted(hits, key=lambda item: _source_rank(item.url)):
             if hit.url in seen:
                 continue
             seen.add(hit.url)
@@ -566,43 +645,32 @@ async def _stage_search(session: AsyncSession, run: Run, questions: list[str]) -
             )
         )
 
-    session.add(
-        RunStep(
-            run_id=run.id,
-            seq=seq,
-            node="search",
-            status="ok",
-            latency_ms=int((time.perf_counter() - t0) * 1000),
-            output={
-                "questions": len(questions),
-                "hits": hits_total,
-                "unique": len(seen) - before,
-                "fetched": fetched_ok,
-                "fetch_targets": len(targets),
-            },
-        )
+    await _finish_step(
+        session,
+        step,
+        output={
+            "questions": len(queries),
+            "hits": hits_total,
+            "unique": len(seen) - before,
+            "fetched": fetched_ok,
+            "fetch_targets": len(targets),
+        },
+        latency_ms=int((time.perf_counter() - t0) * 1000),
     )
-    await session.commit()
 
 
 async def _stage_evidence(session: AsyncSession, run: Run, questions: list[str]) -> None:
     """节点：从来源里抽可引用句并打分。"""
     await check_budget(session, run)
-    seq = await _next_seq(session, run.id)
-    run.used_steps = seq
+    step = await _start_step(session, run, "evidence_judge")
     t0 = time.perf_counter()
     evidence_count, conflict_count = await _judge_evidence(session, run, questions)
-    session.add(
-        RunStep(
-            run_id=run.id,
-            seq=seq,
-            node="evidence_judge",
-            status="ok",
-            latency_ms=int((time.perf_counter() - t0) * 1000),
-            output={"evidence": evidence_count, "conflicts": conflict_count},
-        )
+    await _finish_step(
+        session,
+        step,
+        output={"evidence": evidence_count, "conflicts": conflict_count},
+        latency_ms=int((time.perf_counter() - t0) * 1000),
     )
-    await session.commit()
 
 
 async def _stage_writer(
@@ -610,45 +678,33 @@ async def _stage_writer(
 ) -> None:
     """节点：按证据写带角标的报告（模型优先，规则兜底）。"""
     await check_budget(session, run)
-    seq = await _next_seq(session, run.id)
-    run.used_steps = seq
+    step = await _start_step(session, run, "writer")
     t0 = time.perf_counter()
     _report, citations, _texts = await _write_report(session, run, questions, llm)
-    session.add(
-        RunStep(
-            run_id=run.id,
-            seq=seq,
-            node="writer",
-            status="ok",
-            latency_ms=int((time.perf_counter() - t0) * 1000),
-            output={"citations": len(citations)},
-        )
+    await _finish_step(
+        session,
+        step,
+        output={"citations": len(citations)},
+        latency_ms=int((time.perf_counter() - t0) * 1000),
     )
-    await session.commit()
 
 
 async def _stage_verifier(session: AsyncSession, run: Run) -> None:
     """节点：校验引用是否真的出现在来源里，回填可核查率。"""
     await check_budget(session, run)
-    seq = await _next_seq(session, run.id)
-    run.used_steps = seq
+    step = await _start_step(session, run, "verifier")
     t0 = time.perf_counter()
     report = await get_report(session, run.id)
     texts = {s.id: (s.text or "") for s in await get_run_sources(session, run.id)}
     verified_ratio, failures = await _verify_report(
         session, report, list(report.citations or []), texts
     )
-    session.add(
-        RunStep(
-            run_id=run.id,
-            seq=seq,
-            node="verifier",
-            status="ok",
-            latency_ms=int((time.perf_counter() - t0) * 1000),
-            output={"verified_ratio": verified_ratio, "failures": failures},
-        )
+    await _finish_step(
+        session,
+        step,
+        output={"verified_ratio": verified_ratio, "failures": failures},
+        latency_ms=int((time.perf_counter() - t0) * 1000),
     )
-    await session.commit()
 
 
 async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
@@ -671,6 +727,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
     """
     from app.services.settings import resolve_llm
 
+    await _mark_interrupted(session, run.id)
     llm = await resolve_llm(session)
     questions: list[str] = []
     started = time.perf_counter()
@@ -682,13 +739,14 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         # 续跑：已经成功过的节点直接跳过，并复用它的输出当下游输入。
         planner_out = await _step_output(session, run.id, "planner")
         if planner_out is None:
-            questions = await _stage_planner(session, run, llm)
+            questions, queries = await _stage_planner(session, run, llm)
         else:
             questions = [str(q) for q in planner_out.get("questions") or []]
+            queries = [str(q) for q in planner_out.get("queries") or []] or questions
             logger.info("run.resume", extra={"run_id": run.id, "skip": "planner"})
 
         if await _step_output(session, run.id, "search") is None:
-            await _stage_search(session, run, questions)
+            await _stage_search(session, run, queries)
 
         if await _step_output(session, run.id, "evidence_judge") is None:
             await _stage_evidence(session, run, questions)

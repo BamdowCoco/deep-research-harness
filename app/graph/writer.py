@@ -31,16 +31,24 @@ logger = get_logger(__name__)
 _MAX_EVIDENCES = 24
 _QUOTE_CHARS = 220
 
-PROMPT = """你是资深研究助理，请根据下面给定的资料写一份中文研究报告。
+PROMPT = """你是资深研究助理，请根据给定资料写一份中文研究报告。
 
-硬性要求：
-1. 第一段用 2–3 句直接回答研究课题，不要寒暄、不要复述题目。
-2. 然后按「研究问题」逐条作答，每个问题一个二级标题，标题就用问题原文（## + 问题）。
-3. 内容需要对比（成本、性能、方案差异）时，使用 Markdown 表格；表格单元格不超过 20 字。
-4. 关键结论用 **加粗** 标出，但每段最多一处。
-5. 每条事实性结论后必须紧跟引用编号，形如 [1]；编号只能取下面资料里给出的编号。
-6. 资料不足以回答某个问题时，写「现有资料不足以回答」，不要编造。
-7. 全文 600–1000 字，不要输出代码块。
+报告结构（严格按这个顺序）：
+1. 开头「## 结论」：先用 2–3 句直接回答研究课题，必须给出「什么规模/什么条件下选谁」的判断。
+2. 紧接着一张决策表，列为：场景 | 推荐方案 | 关键依据。
+3. 然后逐个研究问题展开。每个问题用**短标题**（不超过 14 字，如「## 1. 最低硬件配置」），
+   不要直接抄问题原句。
+4. 每个问题小节固定三段：
+   - 先给 1–2 句结论；
+   - 再给支撑事实/数据，可对比时用 Markdown 表格；
+   - 最后一行「数据缺口：…」写明还缺什么、为什么缺（没有缺口就省略这一行）。
+
+写作约束：
+- 每条事实性结论后紧跟引用编号，形如 [1]；编号只能取给定资料的编号。
+- 关键结论用 **加粗**，每节最多一处；表格单元格不超过 20 字。
+- 禁止用「现有资料不足以回答」作为小节的全部内容：已知什么先写清楚，缺什么再写在「数据缺口」。
+- 只用给定资料，不得编造数字或来源。
+- 全文 700–1100 字，不要输出代码块。
 
 研究课题：{topic}
 
@@ -50,7 +58,7 @@ PROMPT = """你是资深研究助理，请根据下面给定的资料写一份�
 资料（每条：[编号] 摘录 —— 来源标题 url）：
 {evidences}
 
-现在直接输出 Markdown 报告正文，不要解释你的写作过程。"""
+现在直接输出 Markdown 报告正文。"""
 
 
 def _format_evidences(evidences: list[dict[str, Any]]) -> str:
@@ -60,6 +68,26 @@ def _format_evidences(evidences: list[dict[str, Any]]) -> str:
         quote = str(item["quote"]).replace("\n", " ")[:_QUOTE_CHARS]
         lines.append(f"[{item['n']}] {quote} —— {item.get('title') or ''} {item.get('url') or ''}")
     return "\n".join(lines)
+
+
+def renumber_citations(markdown: str, valid: set[int]) -> tuple[str, dict[int, int]]:
+    """把正文里的引用编号重排成 1..k 连续。
+
+    :param markdown: 模型输出正文。
+    :param valid: 证据里真实存在的编号集合。
+    :return: ``(新正文, 旧编号 -> 新编号)``。
+
+    为什么必须重排：证据是按序号 1..N 喂给模型的，但模型只会引用其中一部分，
+    正文里就出现 [19][2][15] 这种跳号，读者无从对应。重排后引用列表就是 1,2,3…。
+    模型自造的编号（不在证据里）直接删掉，避免出现指不到的引用。
+    """
+    mapping = {old: index + 1 for index, old in enumerate(sorted(valid))}
+
+    def replace(match: re.Match[str]) -> str:
+        new = mapping.get(int(match.group(1)))
+        return f"[{new}]" if new else ""
+
+    return re.sub(r"\[(\d{1,2})\]", replace, markdown), mapping
 
 
 def parse_used_citations(markdown: str) -> list[int]:

@@ -15,6 +15,9 @@ import hashlib
 import re
 
 _SENTENCE_SPLIT = re.compile(r"[。！？!?；;\n]+")
+#: 带数字的句子优先：成本、规格、配额这类问题，答案几乎都长在数字上。
+_HAS_NUMBER = re.compile(r"\d")
+_NUMBER_BONUS = 0.15
 
 
 def _bigrams(text: str) -> set[str]:
@@ -56,7 +59,12 @@ def extract_quotes(
     :param min_score: 低于该分数视为无关。
     :return: ``(句子, 分数)`` 列表，按分数降序、去重。
     """
-    scored = [(s, score_sentence(s, query)) for s in split_sentences(text)]
+    scored = []
+    for sentence in split_sentences(text):
+        score = score_sentence(sentence, query)
+        if _HAS_NUMBER.search(sentence):
+            score = min(1.0, score + _NUMBER_BONUS)
+        scored.append((sentence, score))
     kept: list[tuple[str, float]] = []
     seen: set[str] = set()
     for sentence, score in sorted(scored, key=lambda x: x[1], reverse=True):
