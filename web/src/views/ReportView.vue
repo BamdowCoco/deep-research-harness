@@ -194,6 +194,12 @@ const rendered = computed(() => {
 .report-page { width: 100%; }
 .report { width: 100%; }
 
+/* 方案 C：宽屏把侧栏从 320 加到 400，吸收一部分横向空间，减缓正文行过长。
+   只在报告页生效（三个类压过 .grid.two 的两个类），其他页面维持 320。 */
+@media (min-width: 1600px) {
+  .grid.two.report-page { grid-template-columns: minmax(0, 1fr) 400px; }
+}
+
 .report h2 { font-size: 18px; margin: 4px 0 10px; }
 .report h3 { font-size: 14px; margin: 20px 0 8px; }
 .report p, .report li { font-size: 13.5px; line-height: 1.85; }
@@ -208,7 +214,7 @@ const rendered = computed(() => {
   gap: 6px;
   margin-bottom: 8px;
 }
-.report-page .source-list .n { flex: 0 0 auto; color: var(--muted); font: 500 11.5px var(--mono); }
+.report-page .source-list .n { flex: 0 0 auto; color: var(--muted); font: 500 12px var(--mono); }
 .report-page .source-list a { flex: 1; min-width: 0; color: var(--indigo); text-decoration: none; line-height: 1.6; padding: 4px 0; }
 .report-page .source-list a:hover { text-decoration: underline; }
 
