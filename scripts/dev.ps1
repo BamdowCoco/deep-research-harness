@@ -8,6 +8,8 @@
         pwsh scripts/dev.ps1 stop         # 停掉上面三个（按 PID 文件 + 端口兜底）
         pwsh scripts/dev.ps1 restart
         pwsh scripts/dev.ps1 status       # 看端口/PID/存活
+        pwsh scripts/dev.ps1 logs api     # 实时跟某个服务的输出（Ctrl+C 退出）
+        pwsh scripts/dev.ps1 logs         # 打印三份日志的最后几十行
         pwsh scripts/dev.ps1 start -WithDb  # 顺带 docker compose 起 MySQL
 
     设计要点：
@@ -19,8 +21,10 @@
     仅本机开发用；生产请用进程管理器（systemd / NSSM / 容器编排）。
 #>
 param(
-    [ValidateSet('start', 'stop', 'restart', 'status')]
+    [ValidateSet('start', 'stop', 'restart', 'status', 'logs')]
     [string]$Command = 'start',
+    [ValidateSet('all', 'api', 'worker', 'web')]
+    [string]$Name = 'all',
     [switch]$WithDb
 )
 
@@ -147,6 +151,42 @@ function Invoke-Stop {
     Write-Host '  已全部停止（MySQL 容器未动，需要就 docker compose stop mysql）'
 }
 
+function Get-LogPaths([string]$serviceName) {
+    return @(
+        (Join-Path $LogDir "$serviceName.out.log"),
+        (Join-Path $LogDir "$serviceName.err.log")
+    ) | Where-Object { Test-Path $_ }
+}
+
+function Invoke-Logs([string]$serviceName) {
+    if (-not (Test-Path $LogDir)) {
+        Write-Host '还没有日志：先用 dev.ps1 start 起服务' -ForegroundColor Yellow
+        return
+    }
+
+    if ($serviceName -ne 'all') {
+        $paths = Get-LogPaths $serviceName
+        if (-not $paths) { Write-Host "没有找到 $serviceName 的日志" -ForegroundColor Yellow; return }
+        Write-Host "跟随 $serviceName 的输出（Ctrl+C 退出）" -ForegroundColor DarkGray
+        # 多个文件时 Get-Content 会自动加文件名前缀，stdout/stderr 一眼能分开
+        Get-Content -Path $paths -Wait -Tail 40
+        return
+    }
+
+    foreach ($svc in $Services) {
+        $paths = Get-LogPaths $svc.Name
+        Write-Host ''
+        Write-Host ("=== {0} ===" -f $svc.Name) -ForegroundColor Cyan
+        if (-not $paths) { Write-Host '  （无日志）' -ForegroundColor DarkGray; continue }
+        foreach ($path in $paths) {
+            Write-Host ("--- {0} ---" -f (Split-Path $path -Leaf)) -ForegroundColor DarkGray
+            Get-Content -Path $path -Tail 20 -ErrorAction SilentlyContinue
+        }
+    }
+    Write-Host ''
+    Write-Host '想实时跟某一个：pwsh scripts/dev.ps1 logs api|worker|web（Ctrl+C 退出）' -ForegroundColor DarkGray
+}
+
 function Invoke-Status {
     $pids = Read-Pids
     Write-Host ("{0,-8}{1,-8}{2,-8}{3}" -f '服务', '端口', 'PID', '状态')
@@ -165,4 +205,5 @@ switch ($Command) {
     'stop'    { Invoke-Stop }
     'restart' { Invoke-Stop; Invoke-Start }
     'status'  { Invoke-Status }
+    'logs'    { Invoke-Logs $Name }
 }

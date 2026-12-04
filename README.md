@@ -51,6 +51,8 @@ cd web && npm install && cd ..
 pwsh scripts/dev.ps1 start            # API 8200 + worker + 前端 5173
 pwsh scripts/dev.ps1 status           # 端口 / PID / 存活
 pwsh scripts/dev.ps1 stop             # 停掉三个进程（按 PID + 端口兜底）
+pwsh scripts/dev.ps1 logs api         # 实时跟某个服务的输出（Ctrl+C 退出）
+pwsh scripts/dev.ps1 logs             # 打印三份日志的末尾
 pwsh scripts/dev.ps1 start -WithDb    # 顺带 docker compose 起 MySQL
 
 # 也可以手工起（三个进程，各自一个终端）
@@ -62,7 +64,9 @@ cd web && npm run dev
 uv run python evals/run_eval.py        # 20 题跑批，结果写 evals/results/
 ```
 
-`scripts/dev.ps1` 的日志在 `.dev/logs/`，PID 记录在 `.dev/pids.json`（都已 gitignore）。
+三个服务的输出**不混在一起**：每个进程的 stdout / stderr 各写一个文件，在 `.dev/logs/` 下
+（`api.out.log`、`api.err.log`、`worker.*`、`web.*`）；PID 记录在 `.dev/pids.json`，都已 gitignore。
+`logs api` 会把该服务的 out 与 err 一起跟随，并在每行前自动加文件名，异常栈一眼能看出是哪个流。
 双击 `scripts/dev.cmd start` 也行——它会自动挑 PowerShell 7 或系统自带的 PowerShell。
 
 配置全在 `.env`（见 `.env.example`）：`database_url`、`search_provider`（`mock` / `searxng`）、
