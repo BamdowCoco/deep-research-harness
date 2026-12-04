@@ -46,6 +46,34 @@ async def recover_stale(session: AsyncSession, *, now: datetime | None = None) -
     return int(result.rowcount or 0)
 
 
+async def renew(
+    session: AsyncSession, *, run_id: str, worker_id: str, lease_seconds: int = 60
+) -> bool:
+    """续租：把 ``locked_until`` 再往后推一段。
+
+    只更新「仍是当前 worker 在跑」的行：条件里带 ``worker_id`` 与 ``running``，
+    这样任务已被回收或已结束时续租会自然失败，心跳据此停止——避免两个 worker 都以为自己在跑。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    :param worker_id: 当前 worker 标识。
+    :param lease_seconds: 本次续租的时长。
+    :return: 是否续租成功（False 表示这条已经不归我们了）。
+    """
+    stmt = (
+        update(Run)
+        .where(
+            Run.id == run_id,
+            Run.worker_id == worker_id,
+            Run.status == RunStatus.RUNNING,
+        )
+        .values(locked_until=datetime.now() + timedelta(seconds=lease_seconds))
+    )
+    result = await session.execute(stmt)
+    await session.commit()
+    return bool(result.rowcount)
+
+
 async def claim(session: AsyncSession, worker_id: str, *, lease_seconds: int = 60) -> Run | None:
     """认领一条排队运行。
 

@@ -44,6 +44,10 @@ class Settings(BaseSettings):
 
     checkpoint_path: str = "data/checkpoints.db"
 
+    # 租约时长（秒）。worker 在执行期间按它的 1/3 周期续租，
+    # 所以单次运行时长可以超过租约本身，只要进程还活着。
+    worker_lease_seconds: int = 60
+
     @property
     def is_dev(self) -> bool:
         return self.env == "dev"

@@ -13,6 +13,8 @@
 为什么循环里也要回收租约
     只在启动时回收，意味着「A 进程崩了，要等 B 进程重启」才被捡回来。
     空闲时每 30 秒扫一次过期租约，崩溃的任务最多等一轮就被另一个 worker 接着跑。
+
+执行期间有心跳续租（``_heartbeat``），所以慢任务不会因为租约到期被误回收。
 """
 
 from __future__ import annotations
@@ -21,15 +23,36 @@ import asyncio
 import os
 import socket
 import time
+from contextlib import suppress
 
+from app.core.config import get_settings
 from app.core.logging import get_logger, setup_logging
 from app.db.session import SessionLocal
 from app.services.runs import execute_run
-from app.worker.lease import claim, recover_stale
+from app.worker.lease import claim, recover_stale, renew
 
 WORKER_ID = f"{socket.gethostname()}-{os.getpid()}"
 RECOVER_INTERVAL_SECONDS = 30
 logger = get_logger(__name__)
+
+
+async def _heartbeat(run_id: str, worker_id: str, lease_seconds: int) -> None:
+    """执行期间周期性续租，直到任务不再归我们或进程退出。
+
+    周期取租约的 1/3：既能在租约过期前续上，又不会把数据库刷得太频繁。
+    续租失败（被回收 / 已结束 / worker 换人）立刻停止，避免和别的 worker 抢同一条。
+    """
+    interval = max(1.0, lease_seconds / 3)
+    while True:
+        await asyncio.sleep(interval)
+        async with SessionLocal() as session:
+            ok = await renew(
+                session, run_id=run_id, worker_id=worker_id, lease_seconds=lease_seconds
+            )
+        if not ok:
+            logger.info("worker.heartbeat_stopped", extra={"run_id": run_id})
+            return
+        logger.debug("worker.heartbeat", extra={"run_id": run_id})
 
 
 async def run_once() -> bool:
@@ -37,12 +60,19 @@ async def run_once() -> bool:
 
     :return: 是否真的执行了一条；``False`` 表示队列为空。
     """
+    lease_seconds = get_settings().worker_lease_seconds
     async with SessionLocal() as session:
-        run = await claim(session, WORKER_ID)
+        run = await claim(session, WORKER_ID, lease_seconds=lease_seconds)
         if run is None:
             return False
-        logger.info("worker.claim", extra={"run_id": run.id})
-        await execute_run(session, run)
+        logger.info("worker.claim", extra={"run_id": run.id, "lease_seconds": lease_seconds})
+        heartbeat = asyncio.create_task(_heartbeat(run.id, WORKER_ID, lease_seconds))
+        try:
+            await execute_run(session, run)
+        finally:
+            heartbeat.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat
         return True
 
 
