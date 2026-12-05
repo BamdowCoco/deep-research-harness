@@ -69,15 +69,20 @@ function exportMarkdown() {
   if (!raw) return;
   // 老报告没有首行标题，导出时补上，保证文件自带报告标题
   const md = raw.startsWith("# ") ? raw : `# ${topic.value || "报告"}\n\n${raw}`;
+  // 文件名用报告标题（首行 H1），而不是 report-<id>：用户存下来要能认出来是哪份。
+  // 去掉文件系统不允许的字符，并限长。
+  const heading = (md.match(/^#\s+(.+)$/m)?.[1] || topic.value || "报告").trim();
+  const safeName = heading.replace(/[\\/:*?"<>|]/g, "").slice(0, 60) || "报告";
   const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `report-${runId.value}.md`;
+  link.download = `${safeName}.md`;
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  // 立刻 revoke 会让部分浏览器取消下载，延后释放
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
   flash("done");
 }
 

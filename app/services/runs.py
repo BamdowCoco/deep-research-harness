@@ -967,8 +967,9 @@ async def _stage_planner(
     queries = [query for item in plan for query in item["queries"]]
     # 模型把粗糙课题收窄成一句更准的标题，挂在第一条上带出来（见 planner.llm_plan）
     title = str(plan[0].get("title") or "") if plan else ""
-    if not run.auto_title:
-        # 用户关掉了「让 agent 起标题」：直接用他写的课题
+    if run.auto_title is False:
+        # 用户关掉了「让 agent 起标题」：直接用他写的课题。
+        # 注意必须是 `is False`——历史行的该列为 NULL，`not NULL` 会把开关误判成关闭。
         title = ""
     elif len(title) > 30:
         # 硬截断：模型经常无视「≤24 字」，标题过长会撑坏列表与报告页标题
