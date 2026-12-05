@@ -258,11 +258,14 @@ class DeepSeekSearch:
         self,
         api_key: str,
         base_url: str = "https://api.deepseek.com/v1/tools/search",
-        need_content: bool = True,
+        need_content: bool = False,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url
-        # 直接要正文：省掉自己抓（会 403、会超时），一次调用就把「找页 + 取正文」做完了
+        # 默认不取正文：need_content=True 会让每次检索都在服务端抓一遍网页，
+        # 20 条查询就是几百秒，直接超过租约（实测 120s / 191s 两次被回收）。
+        # 检索只要标题 + 长摘要（600–800 字）就够判断相关性，正文交给抓取环节，
+        # 或按需调用 DeepSeek 的 Fetch 接口单页取。
         self.need_content = need_content
 
     async def search(self, query: str, limit: int = 5) -> list[SearchHit]:

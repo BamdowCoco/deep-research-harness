@@ -28,6 +28,7 @@ export interface StepDto {
   node: string;
   status: string;
   latency_ms: number | null;
+  started_at?: string | null;
   output: Record<string, unknown> | null;
   error: string | null;
 }

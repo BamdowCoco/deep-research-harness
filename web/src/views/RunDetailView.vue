@@ -17,16 +17,18 @@ import {
 } from "../api";
 import { formatDuration } from "../format";
 
-// 运行中的节点没有 latency_ms，用「首次看到它 running 的时刻」起算，
-// 每秒重算一次，界面上的耗时才会一秒一秒地涨，而不是一直显示「进行中」。
+// 运行中的节点没有 latency_ms：用后端返回的真实起点 started_at 起算，
+// 每秒刷新一次。不能用本地「第一次看到它」的时刻——离开页面再回来就清零，
+// 那是假数字。
 const tick = ref(Date.now());
-const stepStart = new Map<number, number>();
 let ticker: number | undefined;
 
 function liveElapsed(step: any): number {
   if (step.ms) return step.ms;
-  if (!stepStart.has(step.seq)) stepStart.set(step.seq, Date.now());
-  return Math.max(0, tick.value - (stepStart.get(step.seq) as number));
+  if (!step.started_at) return 0;
+  const started = new Date(step.started_at).getTime();
+  if (Number.isNaN(started)) return 0;
+  return Math.max(0, tick.value - started);
 }
 
 onMounted(() => {
@@ -205,7 +207,14 @@ const reversedSteps = computed(() => [...stepList.value].reverse());
 const totalCost = computed(() => stepList.value.reduce((n, s) => n + s.costCents, 0));
 const pct = (used: number, max: number) => (max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0);
 const runPct = computed(() => pct(run.value.costCents, run.value.maxCostCents));
-const canCancel = computed(() => !isTerminal(run.value.status) && cancelState.value !== "requested");
+// 取消后状态不会立刻变终态（等 worker 收尾），所以还要看 cancel_requested：
+// 只看本地 cancelState 的话，离开页面再回来又变回可点，等于能重复取消。
+const canCancel = computed(
+  () =>
+    !isTerminal(run.value.status) &&
+    !run.value.cancelRequested &&
+    cancelState.value !== "requested",
+);
 
 // 步骤状态文案与配色统一从 api.ts 取，避免轨迹页与沙箱页各写一套后走样。
 </script>

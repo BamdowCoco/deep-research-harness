@@ -148,6 +148,9 @@ async def get_run(run_id: str, session: AsyncSession = Depends(get_session)) -> 
                 "node": s.node,
                 "status": s.status,
                 "latency_ms": s.latency_ms,
+                # 真实起点：前端用它算「运行中的节点已经跑了多久」，
+                # 不再靠页面自己计时（离开页面就清零，是假数字）
+                "started_at": s.created_at.isoformat() if s.created_at else None,
                 "tokens": s.tokens,
                 "cost_cents": s.cost_cents,
                 "output": s.output,
