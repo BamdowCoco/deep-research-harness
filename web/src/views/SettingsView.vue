@@ -262,7 +262,7 @@ onMounted(load);
           <span class="box" />
           <span>临时调试模式（不调用模型）</span>
         </label>
-        <div class="hint hint-strong" style="margin-top: 6px">
+        <div class="hint" style="margin-top: 6px; line-height: 1.7">
           打开后拆题走规则版、检索走本地 mock，不用任何 key 就能把流程跑通。
           它只用于开发和演示，产出的报告不代表接入真实模型后的质量。
         </div>
@@ -315,13 +315,6 @@ onMounted(load);
   border-bottom: 1px solid var(--line);
 }
 .preset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-/* 这一段是要读者照着做的说明，不是脚注：放大、加粗、用正文色，别混在一堆灰字里 */
-.hint-strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-  line-height: 1.7;
-}
 .preset {
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
   padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius);
