@@ -955,17 +955,20 @@ async def _stage_search(
     async def _hits_for(query: str) -> tuple[str, list[Any], dict[str, int]]:
         """取一条检索词的命中，返回 ``(检索词, 命中, 各通道条数)``。"""
         async with gate:
+            web = await provider.search(query, limit=5)
+            counts = {"web": len(web)}
             if not row.debug_mode and is_english_query(query):
-                # 论文与代码仓都查：基准数据、可复现实验、官方实现多半只落在
-                # 这两处，通用搜索给的是营销页与二手解读。两个接口都便宜，不值得
-                # 再猜「这条词会不会有代码仓」——猜错的代价就是一个子问题零证据。
-                hits = await search_arxiv(query, limit=3)
-                counts = {"arxiv": len(hits)}
+                # 英文词既要走网页、也要走论文与代码仓：
+                # 官方文档与定价页是**网页**（openai.com/api/pricing 这类），
+                # 只发给 arxiv/GitHub 永远拿不到——这正是之前英文词一条网页都没有的原因。
+                hits = list(web)
+                papers = await search_arxiv(query, limit=3)
+                counts["arxiv"] = len(papers)
                 repos = await search_github(query, limit=2)
                 counts["github"] = len(repos)
-                return query, hits + repos, counts
-            web = await provider.search(query, limit=5)
-            return query, web, {"web": len(web)}
+                hits += papers + repos
+                return query, hits, counts
+            return query, web, counts
 
     results = await asyncio.gather(*(_hits_for(query) for query in queries))
     phase_ms = {"search": int((time.perf_counter() - t0) * 1000)}
@@ -1126,9 +1129,12 @@ async def _stage_search(
                 if number - 1 < len(rerank_basis)
             }
             kept_hits = [hit for hit in pending if hit.url in kept_urls]
-            # 模型也可能「一条都不留」：那是它的判断，不是故障，但要留痕
-            rerank_stats["decision"] = "keep" if len(kept_hits) >= 2 else "keep_nothing"
-            if len(kept_hits) >= 2:
+            # 模型也可能「一条都不留」：那是它的判断，不是故障，但要留痕。
+            # 采纳门槛要防它砍太狠：留不足一半就退回规则结果——宁可多几条待筛，
+            # 也不要把整个证据池砍到没法写报告（实测它曾从 14 条砍到 2 条）。
+            min_keep = max(3, len(pending) // 2)
+            rerank_stats["decision"] = "keep" if len(kept_hits) >= min_keep else "keep_nothing"
+            if len(kept_hits) >= min_keep:
                 pending = kept_hits
                 _bill(run, usage, step)
                 rerank_stats.update(
