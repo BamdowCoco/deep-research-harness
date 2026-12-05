@@ -131,7 +131,8 @@ function autolink(html: string): string {
   return html
     .replace(/&lt;(https?:\/\/[^\s&]+?)&gt;/g, (_m, url: string) => anchor(url))
     .replace(
-      /(^|[\s（(])(https?:\/\/[^\s<>&]+)/g,
+      // URL 里不允许出现中文标点：否则「（https://x）」「https://x，」会把括号/逗号吃进链接
+      /(^|[\s（(])(https?:\/\/[^\s<>&\u3000-\u303F\uFF00-\uFFEF]+)/g,
       (_m, pre: string, url: string) => `${pre}${anchor(url)}`,
     );
 }
