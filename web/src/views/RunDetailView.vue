@@ -335,7 +335,7 @@ const canCancel = computed(
               <span v-else>{{ s.ms ? formatDuration(s.ms) : "—" }}</span>
             </td>
             <td class="small">
-              <span v-if="s.status === 'running'" class="dash-live">-</span>
+              <span v-if="s.status === 'running'" class="dash-live" title="运行中">—</span>
               <span v-else>{{ s.summary }}</span>
             </td>
           </tr>
@@ -363,13 +363,28 @@ const canCancel = computed(
 </template>
 
 <style scoped>
-/* 运行中的行：摘要先显示「-」，加一点视觉重量，别让它看起来像空单元格 */
+/* 运行中的行：摘要是空位，用一枚「长破折号」占位。
+   小号短横在 12px 的表格里几乎看不见，所以放大到 15px、加重、拉开字距，
+   再加一个缓慢呼吸的圆点，表示「这一格在等结果」。 */
 .dash-live {
-  display: inline-block;
-  min-width: 18px;
-  text-align: center;
-  font-weight: 700;
-  color: #8b93a5;
-  letter-spacing: .06em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 15px;
+  line-height: 1;
+  color: #6b7280;
+}
+.dash-live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #9aa3b2;
+  animation: dash-pulse 1.2s ease-in-out infinite;
+}
+@keyframes dash-pulse {
+  0%, 100% { opacity: .25; transform: scale(.85); }
+  50% { opacity: 1; transform: scale(1); }
 }
 </style>

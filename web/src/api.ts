@@ -199,6 +199,8 @@ export async function getRun(id: string): Promise<RunDetailDto> {
       node: s.node,
       status: s.status,
       latency_ms: s.latency_ms,
+      // 运行中步骤的真实起点：不映射它，详情页的耗时永远是 0s
+      started_at: s.started_at ?? null,
       output: s.output,
       error: s.error,
     })),
