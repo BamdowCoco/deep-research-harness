@@ -1,4 +1,4 @@
-"""运行用例：创建、执行、查询。
+﻿"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -328,6 +328,12 @@ async def _judge_evidence(
             ):
                 if dedup_key(quote) not in seen:
                     candidates.append((source, quote, score))
+
+        # 一次判定喂给模型的候选句要有上限：来源多时（盘点题常 20+ 来源）
+        # 每题能凑出上百条，单次调用拖到 4 分钟以上，直接超过租约被回收、反复重跑。
+        # 规则分已按相关度排过序，取前 N 条即可。
+        candidates.sort(key=lambda item: -item[2])
+        candidates = candidates[:_JUDGE_CANDIDATES]
         if not candidates:
             per_question[question] = 0
             continue
@@ -368,6 +374,8 @@ _MAX_PAGE_CHARS = 4000
 
 #: 证据配额：表格类页面一行就是一条事实（价格、规格各一行），掐到 3 条会把
 #: 同一个价格表的前三行（模型名、版本、输出长度）留下、把真正要的价格行截掉。
+#: 一次「能否回答问题」判定的候选句上限：太多会把单次调用拖到数分钟。
+_JUDGE_CANDIDATES = 24
 _EVIDENCE_PER_SOURCE = 6
 _EVIDENCE_PER_QUESTION = 8
 _GAP_THRESHOLD = 2

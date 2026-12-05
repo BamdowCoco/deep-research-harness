@@ -1,4 +1,4 @@
-"""应用配置：一份 Settings 贯穿全应用。
+﻿"""应用配置：一份 Settings 贯穿全应用。
 
 金额统一用「分」，预算按「每次运行」计算；模型与搜索都可替换，缺 key 时降级到 mock。
 """
@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     # 所以单次运行时长可以超过租约本身，只要进程还活着。
     #: 租约时长。一次运行里检索段可能到 60–100 秒（拿正文 + 深页跟进），
     #: 60 秒会让它在中途被当成过期回收、重复认领；给到 180 秒，心跳仍按 1/3 间隔续。
-    worker_lease_seconds: int = 180
+    worker_lease_seconds: int = 300
 
     @property
     def is_dev(self) -> bool:
