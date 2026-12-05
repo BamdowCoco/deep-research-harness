@@ -146,6 +146,8 @@ async def public_view(session: AsyncSession) -> dict[str, Any]:
         "verified_at": row.llm_verified_at.isoformat() if row.llm_verified_at else None,
         "verify_error": row.llm_verify_error,
         "search_provider": row.search_provider or "mock",
+        "search_api_key_masked": mask_key(row.search_api_key),
+        "has_search_api_key": bool(row.search_api_key),
         "debug_mode": bool(row.debug_mode),
         "llm_ready": is_llm_ready(row),
         "can_run": bool(row.debug_mode) or is_llm_ready(row),
@@ -163,6 +165,7 @@ async def update(
     api_key: str | None = None,
     debug_mode: bool | None = None,
     search_provider: str | None = None,
+    search_api_key: str | None = None,
 ) -> dict[str, Any]:
     """保存配置。传 ``api_key=""`` 表示清空；不传则保持原值。
 
@@ -183,6 +186,9 @@ async def update(
         row.debug_mode = debug_mode
     if search_provider is not None:
         row.search_provider = search_provider
+    if search_api_key is not None:
+        # 传空串表示清空；检索 key 与模型 key 各自独立，互不影响
+        row.search_api_key = search_api_key.strip() or None
 
     await session.commit()
     await session.refresh(row)

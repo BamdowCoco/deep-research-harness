@@ -283,6 +283,16 @@ onMounted(load);
           直连 Bing 只拿得到标题与摘要；DeepSeek 搜索支持 site: 语法并回传正文，
           推荐优先用它（与上面的模型 key 共用鉴权）。
         </div>
+        <label style="margin-top: 12px; display: block">
+          检索服务的 API Key（选 Tavily 等需要单独 key 的源时填；DeepSeek 搜索留空即可）
+        </label>
+        <input
+          :placeholder="settings?.search_api_key_masked || '留空表示沿用上面的模型 key'"
+          @change="saveSettings({ search_api_key: ($event.target as HTMLInputElement).value }).then((d) => (settings = d))"
+        />
+        <div class="hint" style="margin-top: 6px">
+          与模型 key 分开存：换检索服务不会动到模型配置，反之亦然。
+        </div>
       </div>
 
       <div class="hint" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); line-height: 1.75">

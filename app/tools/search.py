@@ -28,6 +28,8 @@ class SearchHit:
     #: 检索服务自带的排序分（0–3，越高越优质）；``None`` 表示该服务不提供。
     #: 它综合了相关性、权威性、时效性，比我们自己按字面重合算的分可靠得多。
     score: float | None = None
+    #: 检索服务直接回传的正文（如 DeepSeek 的 ``need_content``）；有它就免去自己抓取。
+    content: str = ""
 
     @property
     def domain(self) -> str:
@@ -256,10 +258,11 @@ class DeepSeekSearch:
         self,
         api_key: str,
         base_url: str = "https://api.deepseek.com/v1/tools/search",
-        need_content: bool = False,
+        need_content: bool = True,
     ) -> None:
         self.api_key = api_key
         self.base_url = base_url
+        # 直接要正文：省掉自己抓（会 403、会超时），一次调用就把「找页 + 取正文」做完了
         self.need_content = need_content
 
     async def search(self, query: str, limit: int = 5) -> list[SearchHit]:
@@ -303,6 +306,7 @@ class DeepSeekSearch:
                     url=url,
                     snippet=(body or str(item.get("snippet") or ""))[:800],
                     score=float(raw_score) if raw_score is not None else None,
+                    content=str(item.get("content") or ""),
                 )
             )
         return hits[:limit]

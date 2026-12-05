@@ -1,4 +1,4 @@
-"""运行用例：创建、执行、查询。
+﻿"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -21,6 +21,7 @@ from app.core.logging import get_logger
 from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
 from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, llm_cost_cents
 from app.graph.budget import check as check_budget
+from app.graph.evidence_judge import judge_sentences
 from app.graph.planner import plan_questions
 from app.graph.queries import coverage, page_is_relevant, reject_reason
 from app.tools.benchmarks import curated_hits
@@ -265,19 +266,30 @@ async def _extract_for_question(
 
 
 async def _judge_evidence(
-    session: AsyncSession, run: Run, questions: list[str]
+    session: AsyncSession,
+    run: Run,
+    questions: list[str],
+    llm: tuple[str, str, str] | None = None,
+    step: Any = None,
 ) -> tuple[int, int, dict[str, int]]:
     """按子问题抽可引用句，落 ``evidence``。
 
-    做法：对每个子问题单独去所有来源里找句子。**不能把所有问题拼成一个串去打分**——
-    拼接后查询串的二元组几百个，单句重合率被摊薄到接近 0，最后留下的是「碰巧有几个字相同」
-    的句子，写出来的结论自然和问题无关。这是「答非所问」的第二层原因。
+    两步：规则先粗筛出候选句（字面重合，宁多勿漏），再让模型逐句判定
+    「这句能不能回答这个问题」。第二步是关键——字面重合挑不出「答得了问题」，
+    问定价抽到「支持多模态」这种句子，正是证据长期不合格的主因。
+
+    不能把所有问题拼成一个串去筛：拼接后查询串的二元组几百个，单句重合率被摊薄
+    到接近 0，留下的全是「碰巧有几个字相同」的句子。
 
     :param session: 数据库会话。
     :param run: 当前运行。
-    :param questions: 子问题，逐条作为打分查询。
+    :param questions: 子问题，逐条作为筛选取证的单位。
+    :param llm: 模型配置；``None`` 时只走规则粗筛（调试模式或测试）。
+    :param step: 当前步骤，用于记录模型用量。
     :return: ``(证据条数, 每个问题的证据条数)``。
     """
+    from app.graph.evidence import dedup_key, extract_quotes
+
     sources = await get_run_sources(session, run.id)
     seen = await _existing_dedup_keys(session, run.id)
     count = 0
@@ -285,7 +297,48 @@ async def _judge_evidence(
 
     for question in questions:
         before = len(seen)
-        await _extract_for_question(session, run, question, sources, seen)
+        if llm is None:
+            await _extract_for_question(session, run, question, sources, seen)
+            per_question[question] = len(seen) - before
+            count += per_question[question]
+            continue
+
+        # 第一步：每个来源取至多 3 句候选，凑成一个批量交给模型判定
+        candidates: list[tuple[Source, str, float]] = []
+        for source in sources:
+            for quote, score in extract_quotes(
+                source.text or "", question, limit=3, min_score=0.10
+            ):
+                if dedup_key(quote) not in seen:
+                    candidates.append((source, quote, score))
+        if not candidates:
+            per_question[question] = 0
+            continue
+
+        keep = list(range(len(candidates)))
+        judged = await judge_sentences(question, [quote for _s, quote, _sc in candidates], llm)
+        if judged is not None:
+            keep, usage = judged
+            if step is not None:
+                _bill(run, usage, step)
+        # 每题最多留 3 条，够写一段结论，又不至于把上下文塞满
+        for index in keep[:3]:
+            source, quote, score = candidates[index]
+            key = dedup_key(quote)
+            if key in seen:
+                continue
+            seen.add(key)
+            session.add(
+                Evidence(
+                    run_id=run.id,
+                    source_id=source.id,
+                    quote=quote,
+                    question=question[:300],
+                    verdict="support" if score >= 0.12 else "neutral",
+                    relevance=score,
+                    dedup_key=key,
+                )
+            )
         per_question[question] = len(seen) - before
         count += per_question[question]
     return count, per_question
@@ -332,7 +385,7 @@ async def _supplement_gaps(
 
     row = await get_row(session)
     search_name = "mock" if row.debug_mode else (row.search_provider or None)
-    provider = get_search_provider(search_name, api_key=row.llm_api_key)
+    provider = get_search_provider(search_name, api_key=row.search_api_key or row.llm_api_key)
     existing_urls = {s.url for s in await get_run_sources(session, run.id)}
     seen = await _existing_dedup_keys(session, run.id)
     index_of = {question: index for index, question in enumerate(questions)}
@@ -944,7 +997,7 @@ async def _stage_search(
     row = await get_row(session)
     # 调试模式一律走 mock：它的定义就是「不依赖外部服务跑通流程」
     search_name = "mock" if row.debug_mode else (row.search_provider or None)
-    provider = get_search_provider(search_name, api_key=row.llm_api_key)
+    provider = get_search_provider(search_name, api_key=row.search_api_key or row.llm_api_key)
     t0 = time.perf_counter()
     seen: set[str] = {s.url for s in await get_run_sources(session, run.id)}
     before = len(seen)
@@ -1062,6 +1115,12 @@ async def _stage_search(
         by_query.setdefault(query, []).append(hit)
     targets: list[str] = []
     picked: set[str] = set()
+    # 检索服务已经回传正文的，直接算抓到，不再自己发请求（省掉 403 与超时）
+    fetched: dict[str, str] = {
+        hit.url: hit.content[:4000] for hit, _query in pending if hit.content
+    }
+    for url in fetched:
+        picked.add(url)
     while len(targets) < _FETCH_LIMIT and any(by_query.values()):
         for queue in list(by_query.values()):
             if not queue:
@@ -1073,7 +1132,7 @@ async def _stage_search(
             targets.append(hit.url)
             if len(targets) >= _FETCH_LIMIT:
                 break
-    fetched = await fetch_texts(targets)
+    fetched.update(await fetch_texts(targets))
     fetched_ok = sum(1 for text in fetched.values() if text)
     phase_ms["fetch"] = int((time.perf_counter() - t0) * 1000) - phase_ms["search"]
 
@@ -1205,12 +1264,13 @@ async def _stage_evidence(
     run: Run,
     questions: list[str],
     queries: list[str] | None = None,
+    llm: tuple[str, str, str] | None = None,
 ) -> None:
-    """节点：从来源里抽可引用句并打分；证据不足的问题补搜一轮。"""
+    """节点：从来源里抽可引用句并判定能否回答问题；证据不足的问题补搜一轮。"""
     await check_budget(session, run)
     step = await _start_step(session, run, "evidence_judge")
     t0 = time.perf_counter()
-    evidence_count, per_question = await _judge_evidence(session, run, questions)
+    evidence_count, per_question = await _judge_evidence(session, run, questions, llm, step)
     await session.commit()
 
     supplement = await _supplement_gaps(session, run, questions, queries or [], per_question)
@@ -1317,7 +1377,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
             await _stage_search(session, run, queries, llm)
 
         if await _step_output(session, run.id, "evidence_judge") is None:
-            await _stage_evidence(session, run, questions, queries)
+            await _stage_evidence(session, run, questions, queries, llm)
 
         if await _step_output(session, run.id, "writer") is None:
             await _stage_writer(session, run, questions, llm, title=title)

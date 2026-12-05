@@ -32,6 +32,8 @@ class SettingsIn(BaseModel):
     search_provider: str | None = Field(
         default=None, pattern="^(mock|searxng|bing|tavily|deepseek)$"
     )
+    #: 检索服务自己的 key（Tavily 等）。留空时 DeepSeek 搜索回退用它上面的模型 key。
+    search_api_key: str | None = Field(default=None, max_length=512)
 
 
 class TestIn(BaseModel):
@@ -59,6 +61,7 @@ async def write_settings(
         api_key=payload.api_key,
         debug_mode=payload.debug_mode,
         search_provider=payload.search_provider,
+        search_api_key=payload.search_api_key,
     )
 
 

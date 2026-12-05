@@ -184,6 +184,8 @@ class AppSetting(Base):
     llm_verify_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     search_provider: Mapped[str] = mapped_column(String(16), default="mock")
+    #: 检索服务单独用的 key（Tavily 等）；为空时回退到 llm_api_key（DeepSeek 搜索共用）。
+    search_api_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     debug_mode: Mapped[bool] = mapped_column(default=False)
 
     updated_at: Mapped[datetime] = mapped_column(

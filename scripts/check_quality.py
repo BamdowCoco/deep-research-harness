@@ -332,20 +332,45 @@ async def inspect(run_id: str, *, with_agent: bool = False) -> str:
     return text
 
 
-#: 让模型当评审时用的提示词。要求它先说「哪一环最拖后腿」，再给可执行改动，
-#: 避免落回「建议增加更多来源」这种没法执行的话。
-REVIEW_PROMPT = """你是这份研究报告的质量评审。只输出 JSON：
-{"scores": {"questions": 1-5, "evidence": 1-5, "report": 1-5},
- "verdict": "一句话结论",
- "issues": ["具体问题（指出哪个子问题 / 哪条证据 / 哪段正文）"],
- "actions": ["可直接执行的改动（改哪一步、改成什么）"]}
+#: 让模型当评审时用的提示词。
+#: 要求它**逐题、逐条证据**地举证，而不是给一句「证据不足」的结论——
+#: 泛泛的评语无法指导改动，必须能指到「第 2 题的证据 3 说的是安装依赖，答不了这个问题」。
+REVIEW_PROMPT = """你是这份研究报告的评审。只输出 JSON，字段严格如下：
+{"scores": {"questions": 0-10, "evidence": 0-10, "report": 0-10},
+ "verdict": "一句话结论（说清最拖后腿的是哪一环）",
+ "question_review": [
+   {"question": "子问题原文（前 20 字即可）",
+    "answerable": "是/否/部分",
+    "evidence_count": 该问题的证据条数,
+    "on_topic_evidence": 其中真正能回答它的证据条数,
+    "problem": "该问题在证据或表述上的具体问题；没问题写「无」"}
+ ],
+ "evidence_review": [
+   {"quote": "证据原句前 30 字",
+    "why_not_usable": "它为什么答不了对应问题（缺数字/答错问题/纯营销/安装说明/重复）"}
+ ],
+ "citation_review": [
+   {"claim": "报告里的论断（前 30 字）",
+    "cited": "它引用的编号，如 [3]",
+    "supported": "是/否",
+    "why": "该编号的原句支撑不了这个论断的具体原因"}
+ ],
+ "actions": ["可直接执行的改动：改哪一步、改成什么，按优先级排序"]}
 
-评分口径：
-- questions：子问题是否互不重叠、是否可被公开资料回答；
-- evidence：证据是否真的支撑对应子问题，来源是否一手；
-- report：结论是否由证据推出、引用是否对得上、是否出现检索过程元评论。
+评分口径（0–10，整数）：
+- questions：子问题是否互不重叠、是否每一条都能被公开资料回答（官方文档/定价页/论文）；
+  有 1 条不可答 = 最多 6 分；有 2 条以上不可答 = 最多 4 分。
+- evidence：证据能否直接支撑对应子问题、是否一手来源、是否含具体数字或事实；
+  只有泛泛介绍而没有可引用事实 = 最多 4 分；证据与问题错位 = 最多 3 分。
+- report：结论是否由证据推出、引用是否对得上、有无检索过程元评论；
+  出现无证据支撑的推荐结论 = 最多 4 分；引用错配超过 2 处 = 最多 5 分。
 
-不要复述指标数字，只judge内容。打分宁可低也不要给面子分。"""
+硬性要求：
+- 每个子问题都要在 question_review 里出现一次，answerable 与 evidence_count 必须基于
+  我给的数据，不要臆测。
+- evidence_review 至少列 3 条具体证据（不足 3 条就按实际条数列）。
+- 不要复述指标数字串，只 judge 内容。
+- 宁可低分也不要给面子分；但每一条低分都要能指到具体某句/某条。"""
 
 
 async def _agent_review(
@@ -413,18 +438,37 @@ async def _agent_review(
     scores = review.get("scores") or {}
     out = [
         "",
-        "## 6. 模型评审",
+        "## 6. 模型评审（10 分制）",
         "",
-        f"- 子问题 {scores.get('questions', '?')}/5　"
-        f"证据 {scores.get('evidence', '?')}/5　报告 {scores.get('report', '?')}/5",
+        f"- 子问题 **{scores.get('questions', '?')}/10**　"
+        f"证据 **{scores.get('evidence', '?')}/10**　报告 **{scores.get('report', '?')}/10**",
         f"- 结论：{review.get('verdict') or '—'}",
         "",
-        "**问题**",
+        "### 逐题",
         "",
+        "| 子问题 | 可答 | 证据数 | 切题证据 | 具体问题 |",
+        "|---|---|---|---|---|",
     ]
-    out += [f"- {item}" for item in review.get("issues") or []] or ["- 无"]
-    out += ["", "**可执行的改动**", ""]
-    out += [f"- {item}" for item in review.get("actions") or []] or ["- 无"]
+    for item in review.get("question_review") or []:
+        out.append(
+            f"| {str(item.get('question'))[:26]} | {item.get('answerable', '?')} | "
+            f"{item.get('evidence_count', '?')} | {item.get('on_topic_evidence', '?')} | "
+            f"{str(item.get('problem') or '无')[:60]} |"
+        )
+
+    out += ["", "### 不能用的证据", ""]
+    for item in review.get("evidence_review") or []:
+        out.append(f"- 「{str(item.get('quote'))[:30]}」——{item.get('why_not_usable', '')}")
+
+    out += ["", "### 引用核对", "", "| 论断 | 引用 | 撑得住 | 原因 |", "|---|---|---|---|"]
+    for item in review.get("citation_review") or []:
+        out.append(
+            f"| {str(item.get('claim'))[:26]} | {item.get('cited', '?')} | "
+            f"{item.get('supported', '?')} | {str(item.get('why') or '')[:50]} |"
+        )
+
+    out += ["", "### 可执行的改动（按优先级）", ""]
+    out += [f"{i}. {item}" for i, item in enumerate(review.get("actions") or [], 1)] or ["- 无"]
     return "\n".join(out) + "\n"
 
 
