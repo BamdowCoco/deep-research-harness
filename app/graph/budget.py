@@ -249,6 +249,24 @@ async def snapshot(session: AsyncSession, run: Run) -> Usage:
     return Usage(*row)
 
 
+async def check_cancelled(session: AsyncSession, run: Run) -> None:
+    """节点内部的取消检查：只看取消位，不评估预算。
+
+    为什么需要它：``check`` 只在节点边界跑，而 search 单次要几十秒、
+    evidence_judge 可能上百秒——用户点了取消，得等整个节点跑完才生效（实测要几分钟）。
+    长循环里每轮调一次这个轻量检查，就能在一两秒内停下。
+
+    :param session: 数据库会话。
+    :param run: 当前运行。
+    :raises RunCancelled: 已请求取消。
+    """
+    flag = (
+        await session.execute(select(Run.cancel_requested).where(Run.id == run.id))
+    ).scalar_one_or_none()
+    if flag:
+        raise RunCancelled("用户取消")
+
+
 async def check(session: AsyncSession, run: Run) -> None:
     """节点边界守卫：能继续就静默返回，否则抛异常。
 

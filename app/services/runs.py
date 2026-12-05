@@ -1,4 +1,4 @@
-﻿"""运行用例：创建、执行、查询。
+"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -19,7 +19,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.logging import get_logger
 from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
-from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, llm_cost_cents
+from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, check_cancelled, llm_cost_cents
 from app.graph.budget import check as check_budget
 from app.graph.evidence_judge import judge_sentences
 from app.graph.planner import plan_questions
@@ -299,6 +299,9 @@ async def _judge_evidence(
     per_question: dict[str, int] = {}
 
     for question in questions:
+        # 取证是逐题串行、每题一次模型调用；不在这里查取消位，
+        # 用户点取消后要等整轮跑完（实测 100 秒以上）才停。
+        await check_cancelled(session, run)
         before = len(seen)
         if llm is None:
             await _extract_for_question(session, run, question, sources, seen)
@@ -1039,6 +1042,33 @@ def _hit_from_url(url: str) -> Any:
     return SearchHit(title=slug or url, url=url, snippet="")
 
 
+async def _cancel_watch(run_id: str, task: asyncio.Task[Any]) -> None:
+    """独立监听取消位，命中就取消给定任务。
+
+    为什么不用同一个 session 在循环里查：检索是并发进行的，多个协程共用一个
+    AsyncSession 不安全。这里用独立短连接每秒查一次取消位。
+
+    :param run_id: 运行主键。
+    :param task: 需要被取消的任务（检索并发组）。
+    """
+    from app.db.session import SessionLocal
+
+    while not task.done():
+        await asyncio.sleep(1)
+        try:
+            async with SessionLocal() as probe:
+                flag = (
+                    await probe.execute(
+                        select(Run.cancel_requested).where(Run.id == run_id)
+                    )
+                ).scalar_one_or_none()
+        except Exception:  # noqa: BLE001 - 监听失败不该影响主流程
+            continue
+        if flag:
+            task.cancel()
+            return
+
+
 async def _stage_search(
     session: AsyncSession,
     run: Run,
@@ -1089,7 +1119,16 @@ async def _stage_search(
                 return query, hits, counts
             return query, web, counts
 
-    results = await asyncio.gather(*(_hits_for(query) for query in queries))
+    gather_task = asyncio.create_task(
+        asyncio.gather(*(_hits_for(query) for query in queries))
+    )
+    watch = asyncio.create_task(_cancel_watch(run.id, gather_task))
+    try:
+        results = await gather_task
+    except asyncio.CancelledError:  # 用户取消：转成正常取消，而不是让运行卡在 running
+        raise RunCancelled("用户取消") from None
+    finally:
+        watch.cancel()
     phase_ms = {"search": int((time.perf_counter() - t0) * 1000)}
     hits_total = 0
     for query, hits, counts in results:
@@ -1371,6 +1410,8 @@ async def _stage_writer(
 ) -> None:
     """节点：按证据写带角标的报告（模型优先，规则兜底）。"""
     await check_budget(session, run)
+    # 写作是一次 30–60 秒的模型调用；用户在此之前点了取消就不该再发起
+    await check_cancelled(session, run)
     step = await _start_step(session, run, "writer")
     t0 = time.perf_counter()
     _report, citations, _texts, writer_usage = await _write_report(
