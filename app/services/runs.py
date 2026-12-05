@@ -1,4 +1,4 @@
-﻿"""运行用例：创建、执行、查询。
+"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -996,6 +996,12 @@ async def _stage_planner(
     elif len(title) > 30:
         # 硬截断：模型经常无视「≤24 字」，标题过长会撑坏列表与报告页标题
         title = title[:30] + "…"
+    # 标题统一：勾了「让 agent 生成标题」就用它当本次运行的课题名，
+    # 任务列表、运行详情、报告、导出文件名都取同一个字段，不再各显示各的。
+    # 用户原话保留在步骤输出里，便于回溯。
+    original_topic = run.topic
+    if title:
+        run.topic = title
     cost_cents = _bill(run, usage + profile_usage, step)
     await _finish_step(
         session,
@@ -1004,6 +1010,7 @@ async def _stage_planner(
             "questions": questions,
             "queries": queries,
             "title": title,
+            "original_topic": original_topic,
             "profile": profile.archetype,
             "profile_brief": brief(profile),
             "tokens": usage.total,
