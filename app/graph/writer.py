@@ -90,6 +90,39 @@ def renumber_citations(markdown: str, valid: set[int]) -> tuple[str, dict[int, i
     return re.sub(r"\[(\d{1,2})\]", replace, markdown), mapping
 
 
+#: 表格里出现这些词，说明这一行只是「没数据」的占位，对读者没有信息量。
+_PLACEHOLDER = re.compile(
+    r"资料未说明|未说明|未覆盖|无法判断|暂无法|资料不足|不明确|未知|N/?A|无数据"
+)
+_SEPARATOR = re.compile(r"^\|[\s:|-]+\|$")
+
+
+def strip_placeholder_rows(markdown: str) -> str:
+    """处理表格里的「资料未说明」占位。
+
+    规则不是整行删掉——对比表里常常只有一侧缺数据，删掉整行会丢掉已知的那一侧。
+    所以：
+    1. 占位单元格替换成 ``—``；
+    2. 如果一行里除首列外**全是** ``—``，这行没有信息量，整行删掉。
+
+    :param markdown: 模型输出正文。
+    :return: 清洗后的正文；表头与分隔行原样保留。
+    """
+    lines: list[str] = []
+    for line in markdown.split("\n"):
+        stripped = line.strip()
+        if not stripped.startswith("|") or _SEPARATOR.match(stripped):
+            lines.append(line)
+            continue
+
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        cleaned = ["—" if _PLACEHOLDER.search(cell) else cell for cell in cells]
+        if all(cell == "—" for cell in cleaned[1:]):
+            continue  # 整行都缺数据
+        lines.append("| " + " | ".join(cleaned) + " |")
+    return "\n".join(lines)
+
+
 def parse_used_citations(markdown: str) -> list[int]:
     """取出正文里用到的引用编号（去重、升序）。"""
     numbers = {int(m) for m in re.findall(r"\[(\d{1,2})\]", markdown)}
@@ -120,7 +153,8 @@ async def llm_write_report(
     :param evidences: 带编号的证据，需含 ``n/quote/title/url``。
     :param llm: ``(base_url, api_key, model)``。
     :param timeout: 请求超时（秒），写作比拆题慢，给得多一些。
-    :return: ``(markdown, 用到的编号)``；失败返回 ``None`` 由调用方兜底。
+    :return: ``(markdown, 用到的编号, token 用量)``；失败返回 ``None`` 由调用方兜底。
+        写作是整个流程里最贵的一次调用，token 必须回传，否则预算与成本会严重低估。
     """
     if not evidences:
         return None
@@ -149,6 +183,12 @@ async def llm_write_report(
             response.raise_for_status()
             payload = response.json()
         content = payload["choices"][0]["message"]["content"]
+        usage = payload.get("usage") or {}
+        tokens = int(usage.get("total_tokens") or 0)
+        if not tokens:
+            from app.graph.budget import estimate_tokens
+
+            tokens = estimate_tokens(prompt, content)
     except Exception as exc:  # noqa: BLE001 - 任何失败都回退规则版
         logger.warning("writer.llm_failed", extra={"error": str(exc)})
         return None
@@ -159,7 +199,7 @@ async def llm_write_report(
         return None
 
     used = [n for n in parse_used_citations(markdown) if 1 <= n <= len(evidences)]
-    return markdown, used
+    return markdown, used, tokens
 
 
 def build_prompt_preview(topic: str, questions: list[str], evidences: list[dict[str, Any]]) -> str:

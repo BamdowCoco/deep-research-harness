@@ -287,7 +287,9 @@ async def _judge_evidence(
 #: 某个问题的证据少于这个数，就认为取证不足，值得补搜一次。
 _GAP_THRESHOLD = 2
 #: 每次运行最多补几个问题：再多就变成「无限重搜」，预算和时长都失控。
-_GAP_MAX_QUESTIONS = 2
+_GAP_MAX_QUESTIONS = 3
+#: 每个缺口问题最多补几轮：第一轮换「官方文档 / 定价」，第二轮再换「基准 / 对比 / 教程」。
+_GAP_ROUNDS = 2
 
 
 async def _supplement_gaps(
@@ -328,67 +330,75 @@ async def _supplement_gaps(
     seen = await _existing_dedup_keys(session, run.id)
     index_of = {question: index for index, question in enumerate(questions)}
 
-    for question in gaps[:_GAP_MAX_QUESTIONS]:
-        try:
-            await check_budget(session, run)
-        except (BudgetExceeded, RunCancelled):
-            break
+    for round_index in range(_GAP_ROUNDS):
+      for question in gaps[:_GAP_MAX_QUESTIONS]:
+          try:
+              await check_budget(session, run)
+          except (BudgetExceeded, RunCancelled):
+              break
 
-        base = queries[index_of.get(question, 0)] if queries else question
-        # 换词要真的换：先用问题原句，再用「原检索词 + 官方文档」，两次都不行才补抓既有页面
-        variants = [question, f"{base} official documentation", f"{base} pricing docs"]
-        fresh: list[Any] = []
-        for candidate in variants:
-            try:
-                hits = await provider.search(candidate, limit=5)
-            except Exception as exc:  # noqa: BLE001 - 单次补搜失败不该中断运行
-                logger.info(
-                    "evidence.gap_search_failed",
-                    extra={"run_id": run.id, "error": str(exc)},
-                )
-                continue
-            fresh = [hit for hit in hits if hit.url not in existing_urls][:3]
-            if fresh:
-                break
+          base = queries[index_of.get(question, 0)] if queries else question
+          # 换词要真的换：第一轮「原句 / 官方文档 / 定价」，第二轮「基准 / 对比 / 教程」
+          variants_rounds = [
+              [question, f"{base} official documentation", f"{base} pricing docs"],
+              [f"{base} benchmark", f"{base} comparison", f"{base} 教程 对比"],
+          ]
+          fresh: list[Any] = []
+          for candidate in variants_rounds[round_index]:
+              try:
+                  hits = await provider.search(candidate, limit=5)
+              except Exception as exc:  # noqa: BLE001 - 单次补搜失败不该中断运行
+                  logger.info(
+                      "evidence.gap_search_failed",
+                      extra={"run_id": run.id, "error": str(exc)},
+                  )
+                  continue
+              fresh = [hit for hit in hits if hit.url not in existing_urls][:3]
+              if fresh:
+                  break
 
-        if fresh:
-            texts = await fetch_texts([hit.url for hit in fresh])
-            new_sources: list[Source] = []
-            for hit in fresh:
-                existing_urls.add(hit.url)
-                source = Source(
-                    run_id=run.id,
-                    url=hit.url,
-                    title=hit.title,
-                    domain=hit.domain,
-                    text=texts.get(hit.url) or hit.snippet,
-                )
-                session.add(source)
-                new_sources.append(source)
-            await session.flush()
-            stats["new_sources"] += len(new_sources)
-            stats["supplemented"] += 1
-            stats["new_evidence"] += await _extract_for_question(
-                session, run, question, new_sources, seen
-            )
-            continue
+          if fresh:
+              texts = await fetch_texts([hit.url for hit in fresh])
+              new_sources: list[Source] = []
+              for hit in fresh:
+                  existing_urls.add(hit.url)
+                  source = Source(
+                      run_id=run.id,
+                      url=hit.url,
+                      title=hit.title,
+                      domain=hit.domain,
+                      text=texts.get(hit.url) or hit.snippet,
+                  )
+                  session.add(source)
+                  new_sources.append(source)
+              await session.flush()
+              stats["new_sources"] += len(new_sources)
+              stats["supplemented"] += 1
+              stats["new_evidence"] += await _extract_for_question(
+                  session, run, question, new_sources, seen
+              )
+              continue
 
-        # 没有新 URL，但既有来源里可能只存了摘要：补抓正文后重新抽句
-        all_sources = await get_run_sources(session, run.id)
-        thin = [src for src in all_sources if len(src.text or "") < 200][:3]
-        if not thin:
-            continue
-        refetched = await fetch_texts([src.url for src in thin])
-        improved = [src for src in thin if len(refetched.get(src.url) or "") > len(src.text or "")]
-        for src in improved:
-            src.text = refetched[src.url]
-        if improved:
-            await session.flush()
-            stats["refetched"] = int(stats.get("refetched", 0)) + len(improved)
-            stats["supplemented"] += 1
-            stats["new_evidence"] += await _extract_for_question(
-                session, run, question, improved, seen
-            )
+          # 没有新 URL，但既有来源里可能只存了摘要：补抓正文后重新抽句
+          all_sources = await get_run_sources(session, run.id)
+          thin = [src for src in all_sources if len(src.text or "") < 200][:3]
+          if not thin:
+              continue
+          refetched = await fetch_texts([src.url for src in thin])
+          improved = [
+                src
+                for src in thin
+                if len(refetched.get(src.url) or "") > len(src.text or "")
+            ]
+          for src in improved:
+              src.text = refetched[src.url]
+          if improved:
+              await session.flush()
+              stats["refetched"] = int(stats.get("refetched", 0)) + len(improved)
+              stats["supplemented"] += 1
+              stats["new_evidence"] += await _extract_for_question(
+                  session, run, question, improved, seen
+              )
 
     await session.commit()
     return stats
@@ -409,7 +419,7 @@ async def _write_report(
     :return: ``(report, citations, source_id -> 原文)``。
     """
     from app.graph.report import build_report
-    from app.graph.writer import llm_write_report, renumber_citations
+    from app.graph.writer import llm_write_report, renumber_citations, strip_placeholder_rows
 
     rows = (
         await session.execute(
@@ -452,12 +462,13 @@ async def _write_report(
 
     markdown = ""
     citations: list[dict[str, Any]] = []
+    writer_tokens = 0
     if llm is not None and evidences:
         written = await llm_write_report(
             topic=run.topic, questions=kept_questions, evidences=evidences, llm=llm
         )
         if written is not None:
-            markdown, used = written
+            markdown, used, writer_tokens = written
             # 只保留正文真正引用到的证据；重排成 1..k，正文里的编号同步改
             valid = {item["n"] for item in evidences if item["n"] in used}
             if valid:
@@ -481,6 +492,9 @@ async def _write_report(
             topic=run.topic, questions=kept_questions or questions, evidences=evidences
         )
 
+    # 表格里的「资料未说明」行：读者要的是数据，不是占位符
+    markdown = strip_placeholder_rows(markdown)
+
     # 被裁掉的问题要明说：读者需要知道「这份报告没答哪一问」，而不是以为报告只答了这些
     if dropped_questions and markdown:
         notes = ["", "## 未覆盖的问题", ""]
@@ -499,7 +513,7 @@ async def _write_report(
     await session.refresh(report)
 
     texts = {source.id: (source.text or "") for _, source in rows}
-    return report, citations, texts
+    return report, citations, texts, writer_tokens
 
 
 async def _verify_report(
@@ -818,10 +832,16 @@ def _rank_hits(hits: list[Any]) -> list[Any]:
     return sorted(hits, key=lambda item: -_authority_score(item))
 
 
-async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> None:
+async def _stage_search(
+    session: AsyncSession,
+    run: Run,
+    queries: list[str],
+    llm: tuple[str, str, str] | None = None,
+) -> None:
     """节点：逐条检索词去搜，按 URL 去重落 ``sources``。
 
     :param queries: 短检索词列表（由 planner 产出），不是问题原句。
+    :param llm: 模型配置；有模型时对候选来源做一次相关性重排。
     """
     from app.services.settings import get_row
 
@@ -886,6 +906,35 @@ async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> 
     if len(full_text) >= 3:
         pending = full_text
 
+    # 模型重排：规则只按「实体词是否出现」粗筛，中文查询仍会漏进词典站一类噪声
+    rerank_stats: dict[str, Any] = {"before": len(pending), "kept": len(pending), "tokens": 0}
+    if llm is not None and len(pending) > 3:
+        from app.graph.rerank import rerank_candidates
+
+        candidates = [
+            {
+                "title": hit.title,
+                "domain": hit.domain,
+                "snippet": (fetched.get(hit.url) or hit.snippet or "")[:200],
+            }
+            for hit in pending
+        ]
+        ranked = await rerank_candidates(
+            topic=run.topic, questions=queries, candidates=candidates, llm=llm
+        )
+        if ranked is not None:
+            kept_numbers, tokens = ranked
+            kept_hits = [
+                pending[number - 1] for number in kept_numbers if number - 1 < len(pending)
+            ]
+            if len(kept_hits) >= 2:
+                pending = kept_hits
+                rerank_stats.update({"kept": len(pending), "tokens": tokens})
+                run.used_tokens += tokens
+                run.used_cost_cents += tokens_to_cents(
+                    tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens
+                )
+
     for hit in pending:
         body = fetched.get(hit.url) or ""
         session.add(
@@ -908,6 +957,7 @@ async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> 
             "fetched": fetched_ok,
             "fetch_targets": len(targets),
             "site_pass": site_pass,
+            "rerank": rerank_stats,
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
@@ -944,11 +994,15 @@ async def _stage_writer(
     await check_budget(session, run)
     step = await _start_step(session, run, "writer")
     t0 = time.perf_counter()
-    _report, citations, _texts = await _write_report(session, run, questions, llm)
+    _report, citations, _texts, writer_tokens = await _write_report(session, run, questions, llm)
+    run.used_tokens += writer_tokens
+    run.used_cost_cents += tokens_to_cents(
+        writer_tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens
+    )
     await _finish_step(
         session,
         step,
-        output={"citations": len(citations)},
+        output={"citations": len(citations), "tokens": writer_tokens},
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
 
@@ -1010,7 +1064,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
             logger.info("run.resume", extra={"run_id": run.id, "skip": "planner"})
 
         if await _step_output(session, run.id, "search") is None:
-            await _stage_search(session, run, queries)
+            await _stage_search(session, run, queries, llm)
 
         if await _step_output(session, run.id, "evidence_judge") is None:
             await _stage_evidence(session, run, questions, queries)
