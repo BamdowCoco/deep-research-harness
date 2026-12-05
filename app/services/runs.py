@@ -1577,7 +1577,14 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         )
         return _summary(run, questions, await _sources_count(session, run.id), started)
     except Exception as exc:  # noqa: BLE001 - 任何失败都要落终态
-        run.status = RunStatus.FAILED
+        # 报告已经落库时，失败发生在收尾环节（沙箱/审批/校验），不该标成整次失败：
+        # 读者手里有完整报告，标 failed 会让人以为白跑了。
+        has_report = (
+            await session.execute(select(Report.id).where(Report.run_id == run.id))
+        ).scalar_one_or_none() is not None
+        run.status = (
+            RunStatus.COMPLETED_WITH_ERRORS if has_report else RunStatus.FAILED
+        )
         run.error = str(exc)[:500]
         session.add(
             RunStep(

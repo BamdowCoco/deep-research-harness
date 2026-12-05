@@ -37,6 +37,9 @@ class RunStatus:
     SOURCES_READY = "sources_ready"
     EVIDENCE_READY = "evidence_ready"
     COMPLETED = "completed"
+    #: 报告已生成、但收尾环节（沙箱/审批）出错。比 failed 诚实：
+    #: 读者拿到的是完整报告，失败的是后续步骤，不该让整次运行看起来白跑。
+    COMPLETED_WITH_ERRORS = "completed_with_errors"
     FAILED = "failed"
     CANCELLED = "cancelled"
     BUDGET_EXHAUSTED = "budget_exhausted"

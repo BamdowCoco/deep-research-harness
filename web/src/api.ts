@@ -47,7 +47,7 @@ export interface RunDetailDto extends RunDto {
 const LABEL: Record<string, string> = {
   queued: "排队中", planning: "规划中", running: "运行中",
   waiting_approval: "待确认", sources_ready: "来源就绪", evidence_ready: "证据就绪",
-  completed: "已完成", failed: "失败", cancelled: "已取消",
+  completed: "已完成", completed_with_errors: "已完成（有错误）", failed: "失败", cancelled: "已取消",
   budget_exhausted: "预算用尽",
 };
 
@@ -57,6 +57,7 @@ export function statusLabel(status: string): string {
 
 export function statusTone(status: string): string {
   if (status === "completed") return "ok";
+  if (status === "completed_with_errors") return "warn";
   if (status === "failed") return "bad";
   if (status === "waiting_approval" || status === "budget_exhausted") return "warn";
   if (status === "sources_ready") return "teal";
@@ -92,7 +93,13 @@ export function stepTone(status: string): string {
 }
 
 /** 运行是否已经结束：结束后不再订阅 SSE，也不允许再取消。 */
-export const TERMINAL_STATUSES = ["completed", "failed", "cancelled", "budget_exhausted"];
+export const TERMINAL_STATUSES = [
+  "completed",
+  "completed_with_errors",
+  "failed",
+  "cancelled",
+  "budget_exhausted",
+];
 
 export function isTerminal(status: string): boolean {
   return TERMINAL_STATUSES.includes(status);

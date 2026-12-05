@@ -265,6 +265,20 @@ const canCancel = computed(
     <div class="hint" style="margin-top: 4px">{{ cancelError }}</div>
   </div>
 
+  <!-- 报告已生成但收尾出错：说清「东西拿到了、错在哪」，
+       而不是只给一个红色「失败」让人以为整次运行白跑 -->
+  <div
+    v-if="run.status === 'completed_with_errors'"
+    class="card pad"
+    style="border-color: #f0d5a6; background: #fdf4e3; margin-bottom: 12px"
+  >
+    <b style="color: #a15c07">报告已生成，收尾环节出错</b>
+    <div class="hint" style="margin-top: 4px">
+      检索、取证与写作都已完成，报告可以正常查看；失败发生在之后的沙箱/审批/校验步骤。
+      <template v-if="run.error">错误：{{ run.error }}</template>
+    </div>
+  </div>
+
   <div v-if="pending" class="card pad" style="border-color: #f0d5a6; background: #fdf4e3; margin-bottom: 12px">
     <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px">
       <b style="color: #a15c07">等待确认：这段代码要在沙箱里执行</b>
