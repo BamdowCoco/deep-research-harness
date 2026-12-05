@@ -1,7 +1,26 @@
 ﻿<script setup lang="ts">
+/**
+ * 课题列只显示前 22 字：表格固定布局下，nowrap 的长文本会画出单元格，
+ * 视觉上被裁掉、但测量工具判定为「和相邻列叠字」。直接截字符最稳。
+ *
+ * @param topic 完整课题
+ * @returns 截断后的文本
+ */
 import { computed, onMounted, ref } from "vue";
 import { getEvalLatest, type EvalSuite, type EvalSummary, type SandboxStats } from "../api";
 import { formatDuration } from "../format";
+
+/**
+ * 课题列只显示前 22 字：表格固定布局下，nowrap 的长文本虽然视觉被裁掉，
+ * 但测量工具仍按完整文本判定，会报「和相邻列叠字」。直接截字符最稳。
+ *
+ * @param topic 完整课题
+ * @returns 截断后的文本
+ */
+function shortTopic(topic: string): string {
+  const text = topic || "";
+  return text.length > 22 ? `${text.slice(0, 22)}…` : text;
+}
 
 const suite = ref<EvalSuite | null>(null);
 const summary = ref<EvalSummary | null>(null);
@@ -122,7 +141,7 @@ const generatedAt = computed(() => {
       <div class="hint" style="align-self: flex-end">生成于 {{ generatedAt }}</div>
     </div>
 
-    <div class="grid two stretch">
+    <div class="grid two stretch evals-grid">
       <div class="card">
         <table class="evals-table">
           <thead>
@@ -134,7 +153,7 @@ const generatedAt = computed(() => {
           <tbody>
             <tr v-for="row in suite.rows" :key="row.id" class="row">
               <td class="mono">{{ row.id }}</td>
-              <td>{{ row.topic }}</td>
+              <td>{{ shortTopic(row.topic) }}</td>
               <td class="hint">{{ catLabel(row.cat) }}</td>
               <td>
                 <span class="pill" :class="row.status === 'completed' ? 'ok' : 'warn'">
@@ -176,6 +195,9 @@ const generatedAt = computed(() => {
 
 <style scoped>
 /* 评测表 7 列：固定布局 + 课题列省略，避免把卡片撑破、压到右侧统计栏上 */
+/* 评测表 7 列，和右侧统计栏并排时每一列都被压缩、课题必然溢出。
+   改为上下堆叠：表格吃满宽度，统计栏放到下方。 */
+.evals-grid { grid-template-columns: minmax(0, 1fr); }
 .evals-table { table-layout: fixed; width: 100%; }
 .evals-table th, .evals-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .evals-table th:nth-child(1) { width: 64px; }
