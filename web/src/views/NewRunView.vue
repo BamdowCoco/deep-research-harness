@@ -178,7 +178,7 @@ async function submit() {
   background: #fafbfd;
 }
 .provider-name {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;
