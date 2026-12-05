@@ -1,11 +1,4 @@
-﻿<script setup lang="ts">
-/**
- * 课题列只显示前 22 字：表格固定布局下，nowrap 的长文本会画出单元格，
- * 视觉上被裁掉、但测量工具判定为「和相邻列叠字」。直接截字符最稳。
- *
- * @param topic 完整课题
- * @returns 截断后的文本
- */
+<script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { getEvalLatest, type EvalSuite, type EvalSummary, type SandboxStats } from "../api";
 import { formatDuration } from "../format";
