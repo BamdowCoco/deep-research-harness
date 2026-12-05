@@ -76,11 +76,27 @@ async def run_once() -> bool:
         return True
 
 
+async def _safe_recover() -> int:
+    """回收过期租约，但不让数据库异常拖死 worker。
+
+    真实事故：回收的 UPDATE 撞上 ``Lock wait timeout exceeded``（另一个事务长时间
+    占着行锁），异常没被捕获，worker 进程直接退出，之后新建的任务一直排队、
+    界面上就是「为什么一直在排队」。
+
+    :return: 回收条数；失败返回 0。
+    """
+    try:
+        async with SessionLocal() as session:
+            return await recover_stale(session)
+    except Exception as exc:  # noqa: BLE001 - 回收失败不该终止进程
+        logger.warning("worker.recover_failed", extra={"error": str(exc)})
+        return 0
+
+
 async def main(interval_seconds: float = 1.0) -> None:
     """worker 主循环：先回收过期租约，再持续消费，空闲时定期回收。"""
     setup_logging()
-    async with SessionLocal() as session:
-        recovered = await recover_stale(session)
+    recovered = await _safe_recover()
     logger.info("worker.start", extra={"worker_id": WORKER_ID, "recovered": recovered})
 
     last_recover = time.monotonic()
@@ -95,8 +111,7 @@ async def main(interval_seconds: float = 1.0) -> None:
             await asyncio.sleep(interval_seconds)
 
         if time.monotonic() - last_recover >= RECOVER_INTERVAL_SECONDS:
-            async with SessionLocal() as session:
-                recovered = await recover_stale(session)
+            recovered = await _safe_recover()
             if recovered:
                 logger.info("worker.recovered", extra={"count": recovered})
             last_recover = time.monotonic()
