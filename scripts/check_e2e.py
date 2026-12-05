@@ -23,9 +23,29 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.db.models import Evidence, Report, Run, RunStatus, Source
 from app.db.session import SessionLocal
 from app.services.runs import create_run, execute_run
+from app.worker.lease import renew
+
+
+async def _renew_loop(run_id: str, lease_seconds: int) -> None:
+    """脚本侧的续租：每 1/3 租约续一次，直到被取消。
+
+    为什么脚本要自己做：worker 有心跳，脚本没有；一次检索可能跑上百秒，
+    没续租就会被回收、重复认领（实测留下四个 interrupted 的检索步骤）。
+
+    :param run_id: 运行主键。
+    :param lease_seconds: 租约时长。
+    """
+    interval = max(1.0, lease_seconds / 3)
+    while True:
+        await asyncio.sleep(interval)
+        async with SessionLocal() as session:
+            await renew(
+                session, run_id=run_id, worker_id="e2e-script", lease_seconds=lease_seconds
+            )
 
 TOPICS = [
     # 选型题面：官方文档与定价页都有明确答案，不依赖「同口径实测」
@@ -53,7 +73,14 @@ async def run_one(topic: str) -> dict:
 
     async with SessionLocal() as session:
         run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one()
-        want = await execute_run(session, run)
+        # 脚本没有 worker 的心跳，跑长任务（检索 + 取正文可到 100 秒）会被当成过期回收。
+        # 这里自己起一个续租任务，跑完取消——否则一次抽检会跑出四五个 interrupted 步骤。
+        lease_seconds = get_settings().worker_lease_seconds
+        heartbeat = asyncio.create_task(_renew_loop(run_id, lease_seconds))
+        try:
+            want = await execute_run(session, run)
+        finally:
+            heartbeat.cancel()
 
     async with SessionLocal() as session:
         stored = await session.get(Run, run_id)

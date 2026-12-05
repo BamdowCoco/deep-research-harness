@@ -162,7 +162,8 @@ onMounted(load);
 
   <div class="grid two stretch">
     <div class="card pad">
-      <div class="hint" style="letter-spacing: 0.08em">模型 API</div>
+      <!-- 小节标题与提示语要有层级差：标题更深更粗，提示语保持浅灰 -->
+      <div class="section-title">模型 API</div>
 
       <div class="field" style="margin-top: 12px">
         <label>厂商预设</label>
@@ -304,6 +305,15 @@ onMounted(load);
 </template>
 
 <style>
+/* 小节标题：比正文更深更粗，和下面的提示语拉开层级，避免整屏一片灰看不清重点 */
+.section-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #0b1220;
+  letter-spacing: 0.02em;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
 .preset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .preset {
   display: flex; flex-direction: column; gap: 2px; align-items: flex-start;

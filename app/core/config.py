@@ -53,7 +53,9 @@ class Settings(BaseSettings):
 
     # 租约时长（秒）。worker 在执行期间按它的 1/3 周期续租，
     # 所以单次运行时长可以超过租约本身，只要进程还活着。
-    worker_lease_seconds: int = 60
+    #: 租约时长。一次运行里检索段可能到 60–100 秒（拿正文 + 深页跟进），
+    #: 60 秒会让它在中途被当成过期回收、重复认领；给到 180 秒，心跳仍按 1/3 间隔续。
+    worker_lease_seconds: int = 180
 
     @property
     def is_dev(self) -> bool:
