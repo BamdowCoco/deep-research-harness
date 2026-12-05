@@ -34,12 +34,20 @@ def _is_prose(sentence: str) -> bool:
     ``- P99 ?``、``4.``）。它们字数够、又因为共享几个字而拿到不低的重合分，
     结果是证据里全是碎片，写出来的报告自然没有内容。
 
+    **表格行例外**：``| deepseek-flash | 0.15 | 4.5 |`` 看着像碎片，但它恰恰承载
+    定价、规格、配额这类最关键的事实。早前把它一并过滤，代价是「价格页抓到了、
+    数字也在，却没进证据」——报告只能写「资料未给出定价」。
+
     :param sentence: 候选句。
-    :return: 像正常句子返回 True。
+    :return: 像正常句子或像表格数据行返回 True。
     """
     text = sentence.strip()
     if not text:
         return False
+    # 表格行：两列以上，且至少一个单元格里有内容
+    cells = [cell.strip() for cell in text.strip("|").split("|")]
+    if len(cells) >= 2 and any(cells):
+        return True
     if _LINE_MARKER.match(text) and not _CJK_CHAR.search(text[:3]):
         return False
     if len(_CODE_MARKS.findall(text)) >= 3:
