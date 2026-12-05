@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from collections import Counter
 from datetime import datetime
@@ -278,10 +279,11 @@ def _source_ids(citations: object) -> list[int]:
     return ids
 
 
-async def inspect(run_id: str) -> str:
+async def inspect(run_id: str, *, with_agent: bool = False) -> str:
     """体检一次运行并写出报告文件。
 
     :param run_id: 运行主键。
+    :param with_agent: 是否额外让模型做一次定性评审（会消耗少量 token）。
     :return: 生成的 Markdown 文本。
     """
     async with SessionLocal() as session:
@@ -323,9 +325,107 @@ async def inspect(run_id: str) -> str:
         _check_report(markdown, citations, {s.id for s in sources}),
         list(steps),
     )
+    if with_agent:
+        text += await _agent_review(run.topic, questions, list(sources), list(evidence), markdown)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     (OUT_DIR / f"{run_id}-quality.md").write_text(text, encoding="utf-8")
     return text
+
+
+#: 让模型当评审时用的提示词。要求它先说「哪一环最拖后腿」，再给可执行改动，
+#: 避免落回「建议增加更多来源」这种没法执行的话。
+REVIEW_PROMPT = """你是这份研究报告的质量评审。只输出 JSON：
+{"scores": {"questions": 1-5, "evidence": 1-5, "report": 1-5},
+ "verdict": "一句话结论",
+ "issues": ["具体问题（指出哪个子问题 / 哪条证据 / 哪段正文）"],
+ "actions": ["可直接执行的改动（改哪一步、改成什么）"]}
+
+评分口径：
+- questions：子问题是否互不重叠、是否可被公开资料回答；
+- evidence：证据是否真的支撑对应子问题，来源是否一手；
+- report：结论是否由证据推出、引用是否对得上、是否出现检索过程元评论。
+
+不要复述指标数字，只judge内容。打分宁可低也不要给面子分。"""
+
+
+async def _agent_review(
+    topic: str,
+    questions: list[str],
+    sources: list[Source],
+    evidence: list[Evidence],
+    markdown: str,
+) -> str:
+    """让配置的模型对这次运行做一次定性评审。
+
+    为什么在规则体检之外还要它：规则能数出「一手占比 22%」，但数不出
+    「这段结论其实没被证据支撑」。两类检查互补，规则负责可复现，模型负责看内容。
+
+    :param topic: 课题。
+    :param questions: 子问题。
+    :param sources: 来源。
+    :param evidence: 证据。
+    :param markdown: 报告正文。
+    :return: 追加到体检报告里的 Markdown 小节。
+    """
+    import httpx
+
+    from app.services.settings import resolve_llm
+
+    async with SessionLocal() as session:
+        llm = await resolve_llm(session)
+    if llm is None:
+        return "\n## 6. 模型评审\n\n未配置模型，跳过。\n"
+
+    source_of = {s.id: s for s in sources}
+    lines = [f"课题：{topic}", "", "子问题："]
+    lines += [f"- {q}" for q in questions]
+    lines.append("")
+    lines.append("证据（问题 | 域名 | 原句）：")
+    for item in evidence[:60]:
+        source = source_of.get(item.source_id)
+        domain = source.domain if source else "?"
+        lines.append(f"- {item.question} | {domain} | {(item.quote or '')[:160]}")
+    lines += ["", "报告全文：", markdown[:6000]]
+
+    base_url, api_key, model = llm
+    try:
+        async with httpx.AsyncClient(timeout=120) as client:
+            response = await client.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "model": model,
+                    "temperature": 0,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": REVIEW_PROMPT},
+                        {"role": "user", "content": "\n".join(lines)},
+                    ],
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+        raw = payload["choices"][0]["message"]["content"]
+        review = json.loads(raw)
+    except Exception as exc:  # noqa: BLE001 - 评审失败不该让体检整体失败
+        return f"\n## 6. 模型评审\n\n调用失败：{exc}\n"
+
+    scores = review.get("scores") or {}
+    out = [
+        "",
+        "## 6. 模型评审",
+        "",
+        f"- 子问题 {scores.get('questions', '?')}/5　"
+        f"证据 {scores.get('evidence', '?')}/5　报告 {scores.get('report', '?')}/5",
+        f"- 结论：{review.get('verdict') or '—'}",
+        "",
+        "**问题**",
+        "",
+    ]
+    out += [f"- {item}" for item in review.get("issues") or []] or ["- 无"]
+    out += ["", "**可执行的改动**", ""]
+    out += [f"- {item}" for item in review.get("actions") or []] or ["- 无"]
+    return "\n".join(out) + "\n"
 
 
 def _summary_row(run_id: str, topic: str, lines: list[str], issues: str) -> dict[str, str]:
@@ -384,6 +484,9 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description="环节质量检查")
     parser.add_argument("--run", help="指定运行 id")
     parser.add_argument("--latest", type=int, default=6, help="检查最近几次完成的运行")
+    parser.add_argument(
+        "--agent", action="store_true", help="额外让配置的模型做定性评审（消耗少量 token）"
+    )
     args = parser.parse_args()
 
     if args.run:
@@ -402,7 +505,7 @@ async def main() -> None:
     summary = []
     rows: list[dict[str, str]] = []
     for run_id in run_ids:
-        text = await inspect(run_id)
+        text = await inspect(run_id, with_agent=args.agent)
         lines = text.splitlines()
         topic = lines[0].removeprefix("# 质量检查：") if lines else run_id
         issues = "\n".join(lines[lines.index("## 5. 值得处理的问题") + 2 :]).strip()

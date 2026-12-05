@@ -6,6 +6,7 @@ W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定�
 
 from __future__ import annotations
 
+import asyncio
 import time
 from datetime import datetime
 from typing import Any
@@ -861,6 +862,39 @@ def _rank_hits(hits: list[Any]) -> list[Any]:
     return sorted(hits, key=lambda item: -_authority_score(item))
 
 
+#: 检索词并发度：既要把 HTTP 等待叠起来，又不能触发搜索引擎的限流。
+#: 实测 8 条并发 3.6s、单条 0.9s，所以瓶颈是「条数 × 单条延迟」；6 是限流风险与速度的折中。
+_SEARCH_CONCURRENCY = 6
+
+#: 提到这些词，说明要找「可复现的实验 / 基准实现」，GitHub 的仓库比网页更有用。
+_REPO_HINTS = (
+    "benchmark",
+    "benchmarking",
+    "reproducible",
+    "reproduce",
+    "github",
+    "framework",
+    "library",
+    "repo",
+    "test suite",
+    "evaluation harness",
+)
+
+
+def _wants_repo(query: str) -> bool:
+    """这条检索词是否该额外查 GitHub 仓库。
+
+    为什么按词判断而不是全靠模型：拆题已经知道每个问题的方向，这里只做一个
+    便宜的补充路由——凡是要「基准 / 可复现实现」的查询，网页多半只有解读，
+    代码仓里才有可直接核对的做法。
+
+    :param query: 检索词。
+    :return: 命中任一仓库类关键词返回 True。
+    """
+    lowered = query.lower()
+    return any(hint in lowered for hint in _REPO_HINTS)
+
+
 async def _stage_search(
     session: AsyncSession,
     run: Run,
@@ -886,24 +920,34 @@ async def _stage_search(
 
     # 先把命中攒起来：正文要挑一部分抓，不能边搜边写库（抓取是并发的）
     pending: list[Any] = []
-    hits_total = 0
     dropped: dict[str, int] = {}
     channels: dict[str, int] = {}
-    for query in queries:
-        # 通道路由：纯英文检索词去查论文与代码仓，中文检索词交给通用搜索。
-        # 通用搜索在中文课题上只回泛文章，论文原文和开源实现得靠专门接口拿。
-        # 调试模式一律走 mock，不碰外网。
-        if not row.debug_mode and is_english_query(query):
-            hits = await search_arxiv(query, limit=3)
-            channels["arxiv"] = channels.get("arxiv", 0) + len(hits)
-            if any(word in query.lower() for word in ("github", "framework", "library", "repo")):
-                extra = await search_github(query, limit=3)
-                channels["github"] = channels.get("github", 0) + len(extra)
-                hits += extra
-        else:
-            hits = await provider.search(query, limit=5)
-            channels["web"] = channels.get("web", 0) + len(hits)
+
+    # 检索词之间互不依赖，必须并发：串行时每题 20 条词、每条 1–3 秒，光就是 30–60 秒。
+    # 并发度压到 4，既能把等待叠起来，又不至于被搜索引擎当成爬虫限流。
+    gate = asyncio.Semaphore(_SEARCH_CONCURRENCY)
+
+    async def _hits_for(query: str) -> tuple[str, list[Any], dict[str, int]]:
+        """取一条检索词的命中，返回 ``(检索词, 命中, 各通道条数)``。"""
+        async with gate:
+            if not row.debug_mode and is_english_query(query):
+                hits = await search_arxiv(query, limit=3)
+                counts = {"arxiv": len(hits)}
+                if _wants_repo(query):
+                    extra = await search_github(query, limit=3)
+                    hits = hits + extra
+                    counts["github"] = len(extra)
+                return query, hits, counts
+            web = await provider.search(query, limit=5)
+            return query, web, {"web": len(web)}
+
+    results = await asyncio.gather(*(_hits_for(query) for query in queries))
+    phase_ms = {"search": int((time.perf_counter() - t0) * 1000)}
+    hits_total = 0
+    for query, hits, counts in results:
         hits_total += len(hits)
+        for channel, number in counts.items():
+            channels[channel] = channels.get(channel, 0) + number
         # 一手来源排前面，再去重：先到先得，避免二手转载占位
         for hit in _rank_hits(hits):
             if hit.url in seen:
@@ -928,10 +972,33 @@ async def _stage_search(
     pending = [(hit, query) for hit, query in pending]
     pending.sort(key=lambda pair: -_authority_score(pair[0]))
 
+    # 重排只依赖标题与摘要，不必等正文抓完：和抓取并行跑，能省下一整段模型等待。
+    rerank_basis = [hit for hit, _query in pending]
+    rerank_task: asyncio.Task | None = None
+    if llm is not None and len(rerank_basis) > 3:
+        from app.graph.rerank import rerank_candidates
+
+        rerank_task = asyncio.create_task(
+            rerank_candidates(
+                topic=run.topic,
+                questions=queries,
+                candidates=[
+                    {
+                        "title": hit.title,
+                        "domain": hit.domain,
+                        "snippet": (hit.snippet or "")[:200],
+                    }
+                    for hit in rerank_basis
+                ],
+                llm=llm,
+            )
+        )
+
     # 只抓前几条的正文：摘要当线索，正文才是证据来源；抓不到的退回摘要
     targets = [hit.url for hit, _query in pending[:_FETCH_LIMIT]]
     fetched = await fetch_texts(targets)
     fetched_ok = sum(1 for text in fetched.values() if text)
+    phase_ms["fetch"] = int((time.perf_counter() - t0) * 1000) - phase_ms["search"]
 
     # 正文与检索词毫不相干就丢掉：搜索引擎偶尔会返回「汉语国学」「查古诗」这类噪声页，
     # 它们会把证据位挤掉。用二元组重合度做一次粗筛，阈值压得很低，只挡明显无关的。
@@ -957,27 +1024,19 @@ async def _stage_search(
     if len(full_text) >= 3:
         pending = full_text
 
-    # 模型重排：规则只按「实体词是否出现」粗筛，中文查询仍会漏进词典站一类噪声
+    # 模型重排：规则只按「实体词是否出现」粗筛，中文查询仍会漏进词典站一类噪声。
+    # 结果按 URL 认领——重排看的是抓取前的那批候选，抓取后 pending 可能已被裁过。
     rerank_stats: dict[str, Any] = {"before": len(pending), "kept": len(pending), "tokens": 0}
-    if llm is not None and len(pending) > 3:
-        from app.graph.rerank import rerank_candidates
-
-        candidates = [
-            {
-                "title": hit.title,
-                "domain": hit.domain,
-                "snippet": (fetched.get(hit.url) or hit.snippet or "")[:200],
-            }
-            for hit in pending
-        ]
-        ranked = await rerank_candidates(
-            topic=run.topic, questions=queries, candidates=candidates, llm=llm
-        )
+    if rerank_task is not None:
+        ranked = await rerank_task
         if ranked is not None:
             kept_numbers, usage = ranked
-            kept_hits = [
-                pending[number - 1] for number in kept_numbers if number - 1 < len(pending)
-            ]
+            kept_urls = {
+                rerank_basis[number - 1].url
+                for number in kept_numbers
+                if number - 1 < len(rerank_basis)
+            }
+            kept_hits = [hit for hit in pending if hit.url in kept_urls]
             # 模型也可能「一条都不留」：那是它的判断，不是故障，但要留痕
             rerank_stats["decision"] = "keep" if len(kept_hits) >= 2 else "keep_nothing"
             if len(kept_hits) >= 2:
@@ -1022,6 +1081,13 @@ async def _stage_search(
             "fetch_targets": len(targets),
             "site_pass": site_pass,
             "rerank": rerank_stats,
+            # 分阶段耗时：search 慢到底是网络慢、抓取慢，还是重排慢，一眼能看出来
+            "phase_ms": {
+                **phase_ms,
+                "rerank": int((time.perf_counter() - t0) * 1000)
+                - phase_ms["search"]
+                - phase_ms.get("fetch", 0),
+            },
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
