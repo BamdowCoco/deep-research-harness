@@ -262,6 +262,7 @@ async def llm_write_report(
     questions: list[str],
     evidences: list[dict[str, Any]],
     llm: tuple[str, str, str],
+    profile_brief: str = "",
     timeout: float = 90.0,
 ) -> tuple[str, list[int], LlmUsage] | None:
     """让模型写报告。
@@ -283,6 +284,10 @@ async def llm_write_report(
         questions="\n".join(f"{i + 1}. {q}" for i, q in enumerate(questions)),
         evidences=_format_evidences(evidences[:_MAX_EVIDENCES]),
     )
+    # 研究画像：告诉写作层「这类课题该写成什么形态」。
+    # 不接这一段，盘点题会被写成选型报告（结论+决策表）。
+    if profile_brief:
+        prompt = f"{prompt}\n\n【本次课题的研究画像（按它决定结构）】\n{profile_brief}"
 
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:

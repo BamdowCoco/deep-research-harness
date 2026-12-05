@@ -23,6 +23,7 @@ from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, check_cance
 from app.graph.budget import check as check_budget
 from app.graph.evidence_judge import judge_sentences
 from app.graph.planner import plan_questions
+from app.graph.profile_agent import generate_profile
 from app.graph.profiles import brief, keyword_profile
 from app.graph.queries import (
     coverage,
@@ -496,6 +497,17 @@ async def _supplement_gaps(
     return stats
 
 
+async def _profile_brief(session: AsyncSession, run_id: str) -> str:
+    """取本次运行的研究画像说明（拆题阶段算好并写进步骤输出）。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    :return: 画像说明；没有则返回空串（写作退回通用模板）。
+    """
+    planner_out = await _step_output(session, run_id, "planner") or {}
+    return str(planner_out.get("profile_brief") or "")
+
+
 async def _write_report(
     session: AsyncSession,
     run: Run,
@@ -573,7 +585,11 @@ async def _write_report(
     writer_usage = LlmUsage()
     if llm is not None and evidences:
         written = await llm_write_report(
-            topic=topic, questions=kept_questions, evidences=evidences, llm=llm
+            topic=topic,
+            questions=kept_questions,
+            evidences=evidences,
+            llm=llm,
+            profile_brief=await _profile_brief(session, run.id),
         )
         if written is not None:
             markdown, used, writer_usage = written
@@ -922,6 +938,12 @@ async def _stage_planner(
     step = await _start_step(session, run, "planner")
     t0 = time.perf_counter()
     profile = keyword_profile(run.topic)
+    # 预设覆盖不到（退回通用研究）时，让模型现场写一份画像；失败仍用通用画像
+    profile_usage = LlmUsage()
+    if profile.archetype == "通用研究" and llm is not None:
+        made = await generate_profile(run.topic, llm)
+        if made is not None:
+            profile, profile_usage = made
     plan, usage = await plan_questions(run.topic, llm, profile_brief=brief(profile))
     # 影响/趋势类课题：价格与规格题最多留一条。
     # 提示词已经写明这条规则，但模型反复把「行业影响」拆成「API 定价 + 参数」——
@@ -943,7 +965,7 @@ async def _stage_planner(
     queries = [query for item in plan for query in item["queries"]]
     # 模型把粗糙课题收窄成一句更准的标题，挂在第一条上带出来（见 planner.llm_plan）
     title = str(plan[0].get("title") or "") if plan else ""
-    cost_cents = _bill(run, usage, step)
+    cost_cents = _bill(run, usage + profile_usage, step)
     await _finish_step(
         session,
         step,
@@ -952,6 +974,7 @@ async def _stage_planner(
             "queries": queries,
             "title": title,
             "profile": profile.archetype,
+            "profile_brief": brief(profile),
             "tokens": usage.total,
             "prompt_tokens": usage.prompt,
             "completion_tokens": usage.completion,
