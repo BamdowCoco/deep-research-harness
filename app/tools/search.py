@@ -15,6 +15,9 @@ from urllib.parse import urlparse
 import httpx
 
 from app.core.config import get_settings
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 @dataclass(slots=True)
@@ -169,10 +172,74 @@ class BingSearch:
         return hits
 
 
-def get_search_provider(provider: str | None = None) -> SearchProvider:
-    """按名字选搜索实现：``searxng`` 走 HTTP，其余一律 mock。
+class TavilySearch:
+    """Tavily 托管搜索：一次调用返回清洗过的正文，支持域名过滤。
 
-    :param provider: ``mock`` / ``searxng``；为 ``None`` 时退回环境变量配置。
+    为什么要它：直连搜索引擎解析 HTML，只能拿到前几条标题与摘要，而且各站点
+    差异极大（同一问题，DeepSeek 的定价页能返回，OpenAI 的不返回）。托管 API 把
+    「找页 + 取正文 + 域名过滤」一次做完，正是这套流水线缺的能力。
+
+    :param api_key: Tavily 的 API key（``tvly-`` 开头）。
+    :param base_url: 接口地址，默认官方 endpoint。
+    :param include_domains: 只在这些域名里找；为空表示不限。
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str = "https://api.tavily.com/search",
+        include_domains: list[str] | None = None,
+    ) -> None:
+        self.api_key = api_key
+        self.base_url = base_url
+        self.include_domains = include_domains or []
+
+    async def search(self, query: str, limit: int = 5) -> list[SearchHit]:
+        """调 Tavily 取结果。
+
+        :param query: 检索词。
+        :param limit: 最多返回条数。
+        :return: 命中列表；未配置 key 或调用失败时返回空列表（由上层如实反映无结果）。
+        """
+        if not self.api_key:
+            return []
+        payload: dict[str, object] = {
+            "api_key": self.api_key,
+            "query": query,
+            "max_results": max(1, min(limit, 20)),
+            "search_depth": "basic",
+        }
+        if self.include_domains:
+            payload["include_domains"] = self.include_domains
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                response = await client.post(self.base_url, json=payload)
+                response.raise_for_status()
+                data = response.json()
+        except Exception as exc:  # noqa: BLE001 - 外部接口失败不该中断运行
+            logger.info("search.tavily_failed", extra={"error": str(exc)})
+            return []
+
+        hits: list[SearchHit] = []
+        for item in data.get("results") or []:
+            url = str(item.get("url") or "")
+            if not url:
+                continue
+            hits.append(
+                SearchHit(
+                    title=str(item.get("title") or url),
+                    url=url,
+                    # Tavily 的 content 是清洗后的正文，直接当摘要用，比 SERP 片段信息量大
+                    snippet=str(item.get("content") or "")[:800],
+                )
+            )
+        return hits[:limit]
+
+
+def get_search_provider(provider: str | None = None) -> SearchProvider:
+    """按名字选搜索实现：``searxng`` / ``bing`` / ``tavily``，其余一律 mock。
+
+    :param provider: ``mock`` / ``searxng`` / ``bing`` / ``tavily``；为 ``None`` 时退回配置。
         设置页改的检索源存在数据库里，调用方要把值传进来——否则改了也不生效。
     :return: 满足 ``SearchProvider`` 协议的实例。
     """
@@ -182,4 +249,6 @@ def get_search_provider(provider: str | None = None) -> SearchProvider:
         return SearxngSearch(settings.searxng_base_url)
     if name == "bing":
         return BingSearch()
+    if name == "tavily":
+        return TavilySearch(settings.tavily_api_key)
     return MockSearch()

@@ -26,6 +26,8 @@ class Settings(BaseSettings):
 
     search_provider: str = "mock"
     searxng_base_url: str = "http://127.0.0.1:8888"
+    #: Tavily 的 API key（``tvly-`` 开头）。免费额度 1000 次/月，够本机把抽检跑几十轮。
+    tavily_api_key: str = ""
 
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_api_key: str = ""
