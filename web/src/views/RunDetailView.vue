@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -42,6 +42,7 @@ import { runs as mockRuns, steps as mockSteps } from "../data";
 const route = useRoute();
 const router = useRouter();
 
+const originalTopic = ref("");
 const run = ref<any>(mockRuns.find((r) => r.id === route.params.id) || mockRuns[0]);
 const stepList = ref<any[]>(mockSteps as any[]);
 const selected = ref<any>(stepList.value[stepList.value.length - 1]);
@@ -94,6 +95,9 @@ function applyDto(dto: any) {
       : "—",
     sandbox: dto.allow_code ?? false,
   };
+  // 标题可能被 agent 收窄过；原话存在规划步骤输出里，取出来给页头显示
+  const planner = (dto.steps_detail || []).find((s: any) => s.node === "planner");
+  originalTopic.value = String(planner?.output?.original_topic || "");
   stepList.value = (dto.steps_detail || []).map((s: any) => ({
     seq: s.seq,
     node: s.node,
@@ -226,6 +230,10 @@ const canCancel = computed(
   <div class="page-head">
     <div style="min-width: 0">
       <h1 style="font-size: 18px">{{ run.topic }}</h1>
+      <!-- 标题被 agent 收窄过时，把用户最初写的课题留一行，避免"这题我没问过" -->
+      <div v-if="originalTopic && originalTopic !== run.topic" class="hint" style="margin-top: 2px">
+        原始课题：{{ originalTopic }}
+      </div>
       <div class="sub">
         <span class="mono">{{ run.id }}</span> · 更新 {{ run.updatedAt }} ·
         <span class="pill" :class="statusTone(run.status)"><i class="dot" />{{ statusLabel(run.status) }}</span>
