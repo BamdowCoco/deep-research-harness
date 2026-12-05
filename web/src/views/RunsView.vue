@@ -29,6 +29,20 @@ async function load() {
   }
 }
 
+/**
+ * 列表里的课题只显示前 48 个字，超出加省略号。
+ *
+ * 为什么不用 CSS 的 line-clamp：在 table-cell 里它会撑破单元格、和后面的状态胶囊重叠
+ * （check_design 实测报过「文字叠在一起」）。这里直接截字符，布局一定稳。
+ *
+ * @param topic 完整课题
+ * @returns 截断后的文本
+ */
+function shortTopic(topic: string): string {
+  const text = topic || "";
+  return text.length > 48 ? `${text.slice(0, 48)}…` : text;
+}
+
 function setFilter(next: "all" | "active" | "done") {
   if (filter.value === next) return;
   filter.value = next;
@@ -150,18 +164,18 @@ function pct(used: number, max: number) {
   </div>
 
   <div class="card">
-    <table>
+    <table class="runs-table">
       <thead>
         <tr>
           <th v-if="selectMode" style="width: 44px">
             <input type="checkbox" :checked="allChecked" @change="toggleAll" aria-label="全选" />
           </th>
           <th>课题</th>
-          <th>状态</th>
-          <th class="num">步数</th>
-          <th class="num">预算消耗</th>
-          <th class="num">费用</th>
-          <th>更新</th>
+          <th class="col-status">状态</th>
+          <th class="num col-steps">步数</th>
+          <th class="num col-budget">预算消耗</th>
+          <th class="num col-cost">费用</th>
+          <th class="col-time">更新</th>
         </tr>
       </thead>
       <tbody>
@@ -175,7 +189,7 @@ function pct(used: number, max: number) {
             />
           </td>
           <td>
-            <div class="topic-cell" :title="r.topic">{{ r.topic }}</div>
+            <div class="topic-cell" :title="r.topic">{{ shortTopic(r.topic) }}</div>
             <div class="hint mono">{{ r.id }} · {{ r.sandbox ? "允许代码执行" : "仅检索" }}</div>
           </td>
           <td><span class="pill" :class="statusTone(r.status)"><i class="dot" />{{ statusLabel(r.status) }}</span></td>
@@ -210,15 +224,19 @@ function pct(used: number, max: number) {
 <style>
 /* 课题可能是一整句长问题（拆题后的子问题也可能很长）：
    限制两行、超出省略，避免把整张表的行高撑开；完整内容看 title 提示。 */
+/* 表格用固定布局：自动布局下各列宽由内容撑开，长课题会把单元格撑破、
+   并把状态胶囊压到文字下面。固定布局 + 列宽后，课题列自己换行，其他列不移动。 */
+.runs-table { table-layout: fixed; width: 100%; }
+.runs-table .col-status { width: 96px; }
+.runs-table .col-steps { width: 84px; }
+.runs-table .col-budget { width: 168px; }
+.runs-table .col-cost { width: 92px; }
+.runs-table .col-time { width: 150px; }
 .topic-cell {
   font-weight: 500;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  text-overflow: ellipsis;
   word-break: break-word;
-  max-width: 46ch;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .pager {
   display: flex; justify-content: space-between; align-items: center;
