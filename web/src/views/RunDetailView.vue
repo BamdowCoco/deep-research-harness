@@ -313,7 +313,7 @@ const canCancel = computed(
       </div>
       <table>
         <thead>
-          <tr><th class="num">#</th><th>节点</th><th>状态</th><th class="num">耗时</th><th class="num">token</th><th>摘要</th></tr>
+          <tr><th class="num">#</th><th>节点</th><th>状态</th><th class="num">耗时</th><th>摘要</th></tr>
         </thead>
         <tbody>
           <tr
@@ -328,10 +328,9 @@ const canCancel = computed(
             <td class="mono">{{ s.node }}</td>
             <td><span class="pill" :class="stepTone(s.status)"><i class="dot" />{{ stepLabel(s.status) }}</span></td>
             <td class="num mono">
-              <span v-if="s.status === 'running'">{{ formatDuration(liveElapsed(s)) }}</span>
+              <span v-if="s.status === 'running'">{{ Math.floor(liveElapsed(s) / 1000) }}s</span>
               <span v-else>{{ s.ms ? formatDuration(s.ms) : "—" }}</span>
             </td>
-            <td class="num mono">{{ s.tokens || "—" }}</td>
             <td class="small">{{ s.summary }}</td>
           </tr>
         </tbody>
