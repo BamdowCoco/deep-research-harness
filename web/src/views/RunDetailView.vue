@@ -236,12 +236,16 @@ const canCancel = computed(
       <div v-if="originalTopic && originalTopic !== run.topic" class="hint" style="margin-top: 2px">
         原始课题：{{ originalTopic }}
       </div>
-      <div class="sub">
-        <span class="mono">{{ run.id }}</span> · 更新 {{ run.updatedAt }} ·
+      <div class="sub meta-row">
+        <span class="mono">{{ run.id }}</span>
+        <span>更新 {{ run.updatedAt }}</span>
+      </div>
+      <!-- 状态/实时/画像单独一行：混在 id 与更新时间后面会挤成一段、胶囊也对不齐 -->
+      <div class="sub meta-row">
         <span class="pill" :class="statusTone(run.status)"><i class="dot" />{{ statusLabel(run.status) }}</span>
-        <!-- 研究画像：这一轮按哪类课题在拆，排查"拆歪了"时先看它 -->
-        <span v-if="profileName" class="pill">画像 {{ profileName }}</span>
         <span v-if="live" class="pill run live"><i class="dot" />实时</span>
+        <!-- 研究画像：这一轮按哪类课题在拆，排查"拆歪了"时先看它 -->
+        <span v-if="profileName" class="pill">画像：{{ profileName }}</span>
       </div>
     </div>
     <div class="actions">
@@ -444,4 +448,17 @@ const canCancel = computed(
   36%  { opacity: .18; transform: scale(.85); }
   100% { opacity: .18; transform: scale(.85); }
 }
+</style>
+
+<style scoped>
+/* 页头元信息分两行：第一行 id 与更新时间，第二行状态/实时/画像。
+   胶囊混在文字的基线里会高低不齐，改 flex 行内居中对齐。 */
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.6;
+}
+.meta-row + .meta-row { margin-top: 4px; }
 </style>

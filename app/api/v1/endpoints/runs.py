@@ -95,8 +95,32 @@ async def list_runs(
     items, total = await run_service.list_runs_page(
         session, limit=limit, offset=offset, scope=scope
     )
+    # 「更新」时间按最近一次节点活动算：只看 runs 的 finished/started/created，
+    # 运行期间会一直停在开始时刻，看起来像没动过。
+    from sqlalchemy import func, select
+
+    from app.db.models import RunStep
+
+    latest: dict[str, Any] = {}
+    if items:
+        rows = (
+            await session.execute(
+                select(RunStep.run_id, func.max(RunStep.created_at))
+                .where(RunStep.run_id.in_([run.id for run in items]))
+                .group_by(RunStep.run_id)
+            )
+        ).all()
+        latest = {run_id: moment for run_id, moment in rows}
+
+    payload = []
+    for run in items:
+        data = _serialize(run)
+        moment = latest.get(run.id)
+        if moment is not None:
+            data["updated_at"] = moment.isoformat()
+        payload.append(data)
     return {
-        "items": [_serialize(run) for run in items],
+        "items": payload,
         "total": total,
         "limit": limit,
         "offset": offset,
