@@ -1,0 +1,32 @@
+{
+  "generated_at": "2026-12-05T19:29:16",
+  "rows": [
+    {
+      "topic": "近期主流大模型（OpenAI、Anthropic、DeepSeek）的能力与定价档位差异",
+      "run_id": "506f9546-aae7-42a1-b3ae-4f6d3a1ea38a",
+      "status": "completed",
+      "questions": 5,
+      "sources": 22,
+      "domains": [
+        "about.fast.io",
+        "alb.prod.www.docs.aws.a2z.com",
+        "api-docs.deepseek.com",
+        "cj.sina.com.cn",
+        "developers.openai.com",
+        "help.openai.com",
+        "hub.baai.ac.cn",
+        "learn.microsoft.com",
+        "platform.claude.com",
+        "raw.githubusercontent.com",
+        "streamlake.com",
+        "support.claude.com",
+        "www.nops.io"
+      ],
+      "evidence": 33,
+      "covered_questions": 5,
+      "citations": 20,
+      "verified_ratio": 1.0,
+      "chars": 2316
+    }
+  ]
+}

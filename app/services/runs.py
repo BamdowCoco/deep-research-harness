@@ -1,4 +1,4 @@
-"""运行用例：创建、执行、查询。
+﻿"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -332,7 +332,7 @@ async def _supplement_gaps(
 
     row = await get_row(session)
     search_name = "mock" if row.debug_mode else (row.search_provider or None)
-    provider = get_search_provider(search_name)
+    provider = get_search_provider(search_name, api_key=row.llm_api_key)
     existing_urls = {s.url for s in await get_run_sources(session, run.id)}
     seen = await _existing_dedup_keys(session, run.id)
     index_of = {question: index for index, question in enumerate(questions)}
@@ -938,7 +938,7 @@ async def _stage_search(
     row = await get_row(session)
     # 调试模式一律走 mock：它的定义就是「不依赖外部服务跑通流程」
     search_name = "mock" if row.debug_mode else (row.search_provider or None)
-    provider = get_search_provider(search_name)
+    provider = get_search_provider(search_name, api_key=row.llm_api_key)
     t0 = time.perf_counter()
     seen: set[str] = {s.url for s in await get_run_sources(session, run.id)}
     before = len(seen)

@@ -1,4 +1,4 @@
-﻿"""设置接口：模型 API、检索源与调试模式。
+"""设置接口：模型 API、检索源与调试模式。
 
 职责
     读配置（密钥掩码）、保存配置、测一次连接。
@@ -29,7 +29,9 @@ class SettingsIn(BaseModel):
     model: str | None = Field(default=None, max_length=128)
     api_key: str | None = Field(default=None, max_length=512)
     debug_mode: bool | None = None
-    search_provider: str | None = Field(default=None, pattern="^(mock|searxng|bing|tavily)$")
+    search_provider: str | None = Field(
+        default=None, pattern="^(mock|searxng|bing|tavily|deepseek)$"
+    )
 
 
 class TestIn(BaseModel):

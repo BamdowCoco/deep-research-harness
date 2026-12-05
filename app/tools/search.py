@@ -236,11 +236,80 @@ class TavilySearch:
         return hits[:limit]
 
 
-def get_search_provider(provider: str | None = None) -> SearchProvider:
-    """按名字选搜索实现：``searxng`` / ``bing`` / ``tavily``，其余一律 mock。
+class DeepSeekSearch:
+    """DeepSeek 官方搜索：自研搜索引擎，支持 site: 语法，可一次返回正文。
 
-    :param provider: ``mock`` / ``searxng`` / ``bing`` / ``tavily``；为 ``None`` 时退回配置。
+    为什么优先用它：这是国内可用、且与我们已经配置的 DeepSeek key 共用一套鉴权的
+    搜索服务。相比解析搜索引擎 HTML，它直接给出 ``summary``（600–800 字）、可选的
+    ``content``（网页正文）与 ``rerank_score``（0–3，≥1.5 为优质），
+    还支持 ``site:`` / ``-site:`` 语法——这些正是之前拿不到的东西。
+
+    :param api_key: DeepSeek API key（与对话接口同一把）。
+    :param base_url: 接口地址。
+    :param need_content: 是否让接口直接回传网页正文（更贵但更省事）。
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str = "https://api.deepseek.com/v1/tools/search",
+        need_content: bool = False,
+    ) -> None:
+        self.api_key = api_key
+        self.base_url = base_url
+        self.need_content = need_content
+
+    async def search(self, query: str, limit: int = 5) -> list[SearchHit]:
+        """调 DeepSeek 搜索接口。
+
+        :param query: 检索词（支持 ``site:`` 语法）。
+        :param limit: 最多返回条数。
+        :return: 命中列表；无 key 或调用失败时返回空列表。
+        """
+        if not self.api_key:
+            return []
+        payload: dict[str, object] = {
+            "query": query[:128],
+            "count": max(1, min(limit, 50)),
+            "need_content": self.need_content,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=30) as client:
+                response = await client.post(
+                    self.base_url,
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json=payload,
+                )
+                response.raise_for_status()
+                data = response.json()
+        except Exception as exc:  # noqa: BLE001 - 外部接口失败不该中断运行
+            logger.info("search.deepseek_failed", extra={"error": str(exc)})
+            return []
+
+        hits: list[SearchHit] = []
+        for item in data.get("results") or []:
+            url = str(item.get("url") or "")
+            if not url:
+                continue
+            # 正文优先（需要时），其次长摘要；snippet 只有 100–200 字，信息量最弱
+            body = str(item.get("content") or "") or str(item.get("summary") or "")
+            hits.append(
+                SearchHit(
+                    title=str(item.get("title") or url),
+                    url=url,
+                    snippet=(body or str(item.get("snippet") or ""))[:800],
+                )
+            )
+        return hits[:limit]
+
+
+def get_search_provider(provider: str | None = None, api_key: str | None = None) -> SearchProvider:
+    """按名字选搜索实现：``searxng`` / ``bing`` / ``tavily`` / ``deepseek``，其余一律 mock。
+
+    :param provider: 检索源名；为 ``None`` 时退回配置。
         设置页改的检索源存在数据库里，调用方要把值传进来——否则改了也不生效。
+    :param api_key: 需要鉴权的检索源用的 key；不传时退回环境变量。
+        模型 key 存在数据库里，调用方从 ``app_settings`` 取出来传进来才生效。
     :return: 满足 ``SearchProvider`` 协议的实例。
     """
     settings = get_settings()
@@ -250,5 +319,7 @@ def get_search_provider(provider: str | None = None) -> SearchProvider:
     if name == "bing":
         return BingSearch()
     if name == "tavily":
-        return TavilySearch(settings.tavily_api_key)
+        return TavilySearch(api_key or settings.tavily_api_key)
+    if name == "deepseek":
+        return DeepSeekSearch(api_key or settings.llm_api_key)
     return MockSearch()
