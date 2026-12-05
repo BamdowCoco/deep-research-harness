@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import urlparse
 
 #: 拉丁文内容词：至少 3 个字符，避免 ``a`` / ``of`` 这类词参与比较。
 _LATIN_WORD = re.compile(r"[A-Za-z][A-Za-z0-9+#.]{2,}")
@@ -226,7 +227,15 @@ def reject_reason(url: str, title: str, snippet: str, query: str) -> str | None:
     """
     if _DICT_URL.search(url or "") or _DICT_TITLE.search(title or ""):
         return "dictionary"
-    return _verdict(f"{title} {snippet}", query)
+    # 域名本身算页面信息：英文查询常常拿到被翻译过标题的官方页
+    # （``openai.com`` 的 Business 定价页标题是中文），只比标题会把它判成跑题。
+    # 把 host 计入比较后，「这个站就是 OpenAI」这种最可靠的信号不会丢。
+    host = urlparse(url or "").netloc
+    # 主体名出现在域名里是最硬的信号：查 OpenAI 时 openai.com 就是官网，
+    # 哪怕它的标题被翻译成了中文、一个英文词都不剩。域名命中实体直接放行。
+    if any(len(term) >= 4 and term in host.lower() for term in latin_terms(query)):
+        return None
+    return _verdict(f"{title} {snippet} {host}", query)
 
 
 def page_is_relevant(text: str, query: str) -> bool:
