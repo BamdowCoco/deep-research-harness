@@ -46,6 +46,12 @@ SOURCE_QUALIFIERS: tuple[str, ...] = (
     "github",
     "paper",
     "whitepaper",
+    "industry report",
+    "market data",
+    "analyst",
+    "行业报告",
+    "市场数据",
+    "分析师",
     "spec",
     "官方文档",
     "文档",
@@ -198,6 +204,34 @@ _LOCALE_PATH = re.compile(r"^/([a-z]{2})(?:-([A-Za-z]{2,4}))?/")
 _NON_CJK_SCRIPT = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u0400-\u04ff\u0e00-\u0e7f\u0530-\u058f]")
 #: 中文或英文的地区段：这两种保留，其它一律当外语页。
 _KEEP_LOCALES = frozenset({"zh", "cn", "en"})
+
+
+#: 「影响 / 趋势 / 行业」类课题的关键词：这类型面问产业变化，不是价格与参数。
+INDUSTRY_TOPIC = re.compile(r"(影响|趋势|格局|冲击|变革|industry|impact|trend)", re.I)
+#: 价格与规格类问题：这类问题在「影响类」课题里最多留一条。
+_PRICING_QUESTION = re.compile(
+    r"(定价|价格|计费|费率|折扣|成本|单价|上下文窗口|参数|规格|"
+    r"pricing|price|billing|discount|context window|spec)",
+    re.I,
+)
+
+
+def is_industry_topic(topic: str) -> bool:
+    """这条课题是不是「产业影响 / 趋势」型。
+
+    :param topic: 研究课题。
+    :return: 命中影响类关键词返回 True。
+    """
+    return bool(INDUSTRY_TOPIC.search(topic or ""))
+
+
+def is_pricing_question(question: str) -> bool:
+    """这个问题问的是不是价格 / 规格。
+
+    :param question: 子问题原句。
+    :return: 命中价格或规格词返回 True。
+    """
+    return bool(_PRICING_QUESTION.search(question or ""))
 
 
 def is_foreign_page(url: str, title: str, topic: str) -> bool:
