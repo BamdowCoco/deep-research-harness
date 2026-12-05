@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { getEvalLatest, type EvalSuite, type EvalSummary, type SandboxStats } from "../api";
 import { formatDuration } from "../format";
@@ -124,7 +124,7 @@ const generatedAt = computed(() => {
 
     <div class="grid two stretch">
       <div class="card">
-        <table>
+        <table class="evals-table">
           <thead>
             <tr>
               <th>题号</th><th>课题</th><th>类型</th><th>状态</th>
@@ -173,3 +173,13 @@ const generatedAt = computed(() => {
     </div>
   </template>
 </template>
+
+<style scoped>
+/* 评测表 7 列：固定布局 + 课题列省略，避免把卡片撑破、压到右侧统计栏上 */
+.evals-table { table-layout: fixed; width: 100%; }
+.evals-table th, .evals-table td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evals-table th:nth-child(1) { width: 64px; }
+.evals-table th:nth-child(3) { width: 96px; }
+.evals-table th:nth-child(4) { width: 96px; }
+.evals-table th:nth-child(5), .evals-table th:nth-child(6), .evals-table th:nth-child(7) { width: 84px; }
+</style>

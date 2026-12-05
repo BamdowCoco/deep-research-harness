@@ -249,7 +249,7 @@ const canCancel = computed(
       <div class="sub meta-row">
         <span class="mono">{{ run.id }}</span>
         <span>更新 {{ run.updatedAt }}</span>
-        <span class="spacer" />
+        <!-- 不要用 spacer 把状态推到最右：那样「更新 → 状态」的间距远大于「id → 更新」。 -->
         <span class="pill" :class="statusTone(run.status)"><i class="dot" />{{ statusLabel(run.status) }}</span>
         <span v-if="live" class="pill run live"><i class="dot" />实时</span>
       </div>
@@ -467,7 +467,6 @@ const canCancel = computed(
   line-height: 1.6;
 }
 .meta-row + .meta-row { margin-top: 4px; }
-.spacer { flex: 1; }
 .topic-sub { margin-top: 2px; line-height: 1.6; word-break: break-word; }
 .topic-sub .sep { margin: 0 8px; color: var(--muted); }
 </style>

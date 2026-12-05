@@ -80,7 +80,9 @@ a:hover { text-decoration: underline; }
 .card.pad { padding: 16px; }
 .grid { display: grid; gap: 12px; }
 .grid > * { min-width: 0; }
-.grid.two { grid-template-columns: 1fr 320px; align-items: start; }
+/* 1fr 的最小宽度是 auto：左侧放不下宽表格时不会收缩，会溢过去压住右栏。
+   显式 minmax(0, 1fr) 让左栏允许被压缩，表格才会在自己的卡片内滚动/换行。 */
+.grid.two { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
 .grid.stack { grid-template-columns: 1fr; }
 .grid.stack .detail-pane pre.code { max-height: 300px; }
 .grid.three { grid-template-columns: repeat(3, 1fr); }
