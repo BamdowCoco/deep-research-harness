@@ -335,7 +335,9 @@ const canCancel = computed(
               <span v-else>{{ s.ms ? formatDuration(s.ms) : "—" }}</span>
             </td>
             <td class="small">
-              <span v-if="s.status === 'running'" class="dash-live" title="运行中">—</span>
+              <span v-if="s.status === 'running'" class="dash-live" title="运行中">
+                <i /><i /><i />
+              </span>
               <span v-else>{{ s.summary }}</span>
             </td>
           </tr>
@@ -363,28 +365,31 @@ const canCancel = computed(
 </template>
 
 <style scoped>
-/* 运行中的行：摘要是空位，用一枚「长破折号」占位。
-   小号短横在 12px 的表格里几乎看不见，所以放大到 15px、加重、拉开字距，
-   再加一个缓慢呼吸的圆点，表示「这一格在等结果」。 */
+/* 运行中的行：摘要列用三颗依次亮起、再依次熄灭的圆点占位，
+   表示「这一格还在等结果」。比单个破折号更像进行中，也不抢眼。 */
 .dash-live {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-weight: 800;
-  font-size: 15px;
-  line-height: 1;
-  color: #6b7280;
+  gap: 4px;
+  height: 14px;
 }
-.dash-live::before {
-  content: "";
+.dash-live i {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: #9aa3b2;
-  animation: dash-pulse 1.2s ease-in-out infinite;
+  opacity: .18;
+  transform: scale(.85);
+  animation: dash-seq 1.8s ease-in-out infinite;
 }
-@keyframes dash-pulse {
-  0%, 100% { opacity: .25; transform: scale(.85); }
-  50% { opacity: 1; transform: scale(1); }
+/* 依次出现（0.3s 一个），第三颗亮完再从第一颗开始消失，循环即「依次出现再依次消失」 */
+.dash-live i:nth-child(2) { animation-delay: .3s; }
+.dash-live i:nth-child(3) { animation-delay: .6s; }
+
+@keyframes dash-seq {
+  0%   { opacity: .18; transform: scale(.85); }
+  18%  { opacity: 1;   transform: scale(1); }
+  36%  { opacity: .18; transform: scale(.85); }
+  100% { opacity: .18; transform: scale(.85); }
 }
 </style>
