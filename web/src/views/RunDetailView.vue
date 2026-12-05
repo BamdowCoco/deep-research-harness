@@ -328,9 +328,22 @@ const canCancel = computed(
         <b style="font-size: 13px">节点轨迹</b>
         <span class="hint">最新在上 · 点一行看输入输出</span>
       </div>
-      <table>
+      <table class="trajectory">
+        <colgroup>
+          <col class="col-seq" />
+          <col class="col-node" />
+          <col class="col-status" />
+          <col class="col-time" />
+          <col />
+        </colgroup>
         <thead>
-          <tr><th class="num">#</th><th>节点</th><th>状态</th><th class="num">耗时</th><th>摘要</th></tr>
+          <tr>
+            <th class="num">#</th>
+            <th>节点</th>
+            <th class="center">状态</th>
+            <th class="num">耗时</th>
+            <th>摘要</th>
+          </tr>
         </thead>
         <tbody>
           <tr
@@ -342,8 +355,8 @@ const canCancel = computed(
             @click="selected = s"
           >
             <td class="num mono">{{ s.seq }}</td>
-            <td class="mono">{{ s.node }}</td>
-            <td><span class="pill" :class="stepTone(s.status)"><i class="dot" />{{ stepLabel(s.status) }}</span></td>
+            <td class="mono node-cell">{{ s.node }}</td>
+            <td class="center"><span class="pill" :class="stepTone(s.status)"><i class="dot" />{{ stepLabel(s.status) }}</span></td>
             <td class="num mono">
               <span v-if="s.status === 'running'">{{ Math.floor(liveElapsed(s) / 1000) }}s</span>
               <span v-else>{{ s.ms ? formatDuration(s.ms) : "—" }}</span>
@@ -379,6 +392,19 @@ const canCancel = computed(
 </template>
 
 <style scoped>
+/* 节点轨迹：按内容分配列宽，别让「#、状态」这种窄列占掉半行；
+   数字列右对齐并等宽，状态列居中，摘要列吃掉剩余空间并省略超长。 */
+.trajectory { table-layout: fixed; width: 100%; }
+.trajectory .col-seq { width: 40px; }
+.trajectory .col-node { width: 128px; }
+.trajectory .col-status { width: 92px; }
+.trajectory .col-time { width: 84px; }
+.trajectory th.center, .trajectory td.center { text-align: center; }
+.trajectory .node-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trajectory td { vertical-align: middle; }
+/* 摘要列：单行省略，行高一致；点开右侧详情看全文 */
+.trajectory td:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* 运行中的行：摘要列用三颗依次亮起、再依次熄灭的圆点占位，
    表示「这一格还在等结果」。比单个破折号更像进行中，也不抢眼。 */
 .dash-live {
