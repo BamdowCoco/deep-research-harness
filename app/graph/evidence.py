@@ -58,15 +58,47 @@ def _is_prose(sentence: str) -> bool:
     return cjk >= 10 or (cjk == 0 and latin >= 25)
 
 
+def _expand_tables(text: str) -> str:
+    """把表格的每一行与表头拼成一条，避免「0.02 元属于哪个模型」这种丢归属。
+
+    真实失败案例：DeepSeek 定价页第 4 行就是表头 ``| 模型 | | | deepseek-flash | v4-pro |``，
+    但按行切成句子后，表头与数据行成了两条互不相关的证据，报告只能写
+    「未标明 1 元与 4.5 元对应哪个模型」——资料并不缺，是切句把归属切掉了。
+
+    :param text: 来源正文。
+    :return: 表格行替换成「表头 ⏎ 数据行」后的文本。
+    """
+    lines = text.split("\n")
+    out: list[str] = []
+    header: str | None = None
+    for line in lines:
+        stripped = line.strip()
+        is_row = stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2
+        if not is_row:
+            header = None
+            out.append(line)
+            continue
+        cells = stripped.strip("|")
+        # 分隔行 |---|---| 只保留表头，不再单独成条
+        if set(cells.replace("|", "").strip()) <= set("-: "):
+            continue
+        if header is None:
+            header = stripped
+            continue
+        out.append(f"{header} ⏎ {stripped}")
+    return "\n".join(out)
+
+
 def split_sentences(text: str) -> list[str]:
     """按中文标点切句，只留像人话、且足够长的片段。
 
     :param text: 来源正文或摘要。
     :return: 可引用的句子列表。
     """
+    expanded = _expand_tables(text or "")
     return [
         chunk.strip()
-        for chunk in _SENTENCE_SPLIT.split(text or "")
+        for chunk in _SENTENCE_SPLIT.split(expanded)
         if len(chunk.strip()) >= 8 and _is_prose(chunk)
     ]
 

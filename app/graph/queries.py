@@ -192,15 +192,20 @@ def _verdict(text: str, query: str) -> str | None:
     return "off_topic"
 
 
-#: 外语页面的 URL 语言段（/ko/、/id/、/ja/ 等）。中文课题抓回韩文、印尼文页面，
-#: 既占名额又读不出内容——实测 support.claude.com 的 /ko/ 与 /id/ 三条全是外文。
-_FOREIGN_PATH = re.compile(r"/(ko|id|ja|de|fr|es|pt|ru|vi|th|tr|ar)/", re.IGNORECASE)
-#: 标题里的非中文文字：韩文、日文假名、西里尔字母。
-_NON_CJK_SCRIPT = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u0400-\u04ff]")
+#: 外语页面：路径形如 /hu-HU/、/hy-am/、/th-th/、/ko/ 的地区段。
+_LOCALE_PATH = re.compile(r"^/([a-z]{2})(?:-([A-Za-z]{2,4}))?/")
+#: 非中英文字符：韩文、假名、西里尔、泰文、亚美尼亚文。
+_NON_CJK_SCRIPT = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u0400-\u04ff\u0e00-\u0e7f\u0530-\u058f]")
+#: 中文或英文的地区段：这两种保留，其它一律当外语页。
+_KEEP_LOCALES = frozenset({"zh", "cn", "en"})
 
 
 def is_foreign_page(url: str, title: str, topic: str) -> bool:
     """这条结果是不是「课题语言之外」的页面。
+
+    只看标题不够：`openai.com/hu-HU/…` 的标题是匈牙利语，但 `_NON_CJK_SCRIPT`
+    认不出拉丁字母的语言；反过来只看路径又漏掉 `help.openai.com/hy-am/` 这类。
+    两条一起判：路径地区段不是中/英，或标题里出现非中英文字符，都算外语页。
 
     :param url: 命中链接。
     :param title: 命中标题。
@@ -209,7 +214,8 @@ def is_foreign_page(url: str, title: str, topic: str) -> bool:
     """
     if not _CJK_CHAR.search(topic or ""):
         return False
-    if _FOREIGN_PATH.search(url or ""):
+    match = _LOCALE_PATH.match(urlparse(url or "").path)
+    if match and match.group(1).lower() not in _KEEP_LOCALES:
         return True
     return bool(_NON_CJK_SCRIPT.search(title or ""))
 

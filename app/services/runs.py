@@ -33,7 +33,10 @@ from app.tools.search import get_search_provider
 logger = get_logger(__name__)
 
 #: 每次运行最多抓几篇正文。官方文档优先，扩到 10 篇以提高证据密度。
+#: 抓取上限：抓取是证据的唯一来源，10 页对 20+ 条查询明显不够（实测只抓到 7/11 页）。
+#: 按查询数放大，并设硬上限控制耗时。
 _FETCH_LIMIT = 10
+_FETCH_LIMIT_MAX = 30
 
 _TERMINAL_STATUSES = {
     RunStatus.COMPLETED,
@@ -445,7 +448,7 @@ async def _supplement_gaps(
                       url=hit.url,
                       title=hit.title,
                       domain=hit.domain,
-                      text=texts.get(hit.url) or hit.snippet,
+                      text=texts.get(hit.url) or "",
                   )
                   session.add(source)
                   new_sources.append(source)
@@ -1175,7 +1178,8 @@ async def _stage_search(
     }
     for url in fetched:
         picked.add(url)
-    while len(targets) < _FETCH_LIMIT and any(by_query.values()):
+    fetch_limit = min(_FETCH_LIMIT_MAX, max(_FETCH_LIMIT, len(queries) * 2))
+    while len(targets) < fetch_limit and any(by_query.values()):
         for queue in list(by_query.values()):
             if not queue:
                 continue
@@ -1184,7 +1188,7 @@ async def _stage_search(
                 continue
             picked.add(hit.url)
             targets.append(hit.url)
-            if len(targets) >= _FETCH_LIMIT:
+            if len(targets) >= fetch_limit:
                 break
     fetched.update(await fetch_texts(targets))
 
