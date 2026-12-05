@@ -53,13 +53,26 @@ def test_acronym_anchor_blocks_unrelated_english_page() -> None:
     )
 
 
-def test_chinese_page_survives_english_query_when_anchor_matches() -> None:
-    # 中文资料不会出现英文普通词，但只要保留缩写锚点就该留下
+def test_chinese_page_with_only_one_acronym_is_dropped() -> None:
+    # 只出现「RAG」一个缩写就放行，会把网关部署帖、应用商店页全拉进来；
+    # 英文查询对中文页面要求命中一半英文内容词。
     assert (
         reject_reason(
             "https://zhuanlan.zhihu.com/p/675509396",
             "必收藏！一篇吃透RAG到底是什么？",
             "RAG（检索增强生成）入门",
+            "RAG long context architecture comparison",
+        )
+        == "off_topic"
+    )
+
+
+def test_chinese_page_mentioning_several_query_terms_survives() -> None:
+    assert (
+        reject_reason(
+            "https://docs.example.cn/rag",
+            "RAG 长上下文架构对比",
+            "RAG 与长上下文（long context）在 architecture 上的取舍",
             "RAG long context architecture comparison",
         )
         is None

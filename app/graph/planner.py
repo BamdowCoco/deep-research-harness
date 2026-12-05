@@ -1,4 +1,4 @@
-"""规划：把课题拆成 3–5 个子问题。
+﻿"""规划：把课题拆成 3–5 个子问题。
 
 有模型时让模型拆，失败或无 key 时用规则拆——规则版保证本地与 CI 可用，
 也让评测在没有模型的情况下可复现。
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -22,8 +23,25 @@ from app.graph.queries import is_bare_generic
 logger = get_logger(__name__)
 
 PROMPT = """把研究课题拆成 3–5 个可检索的子问题，只输出 JSON：
-{"questions": [{"question": "给读者看的完整问题",
+{"title": "收窄后的课题名",
+ "questions": [{"question": "给读者看的完整问题",
   "queries": ["检索词1", "检索词2"], "en": "英文关键词"}]}
+
+今天是 {today}。「近期 / 最新」按这个日期理解。
+
+title 要求：把用户那句粗糙的课题收窄成一句更准的研究题目（不超过 24 字），
+写清对象与范围；不要复述用户原话，也不要写成「研究报告」这类空壳。
+
+**可答性硬约束（最重要）**：每个问题都必须能由下面三类页面直接回答——
+① 官方文档/规范（参数、架构、限制、版本差异）；
+② 定价页/计费说明（档位、计费单位、免费额度）；
+③ 论文/基准仓（方法、公开指标、可复现实验）。
+凡是要「同一口径下的实测数字」「三方横评的 QPS/TCO」这类公开资料里通常不存在的东西，
+改写成本类文档能答的形态。例：
+- 不要问「Qdrant 与 Milvus 谁的回查延迟更低」，改问「两者的索引类型与可调参数差异，
+  官方文档各自给出的性能取舍是什么」；
+- 不要问「两者的 TCO 差多少」，改问「两者托管版的定价档位与计费单位分别是什么」；
+- 不要问「哪个模型更强」，改问「各模型的官方能力说明与定价档位差异」。
 
 要求：
 - 每个问题都必须能由公开资料回答（官方文档、基准测试、定价页、论文、代码仓）；
@@ -82,6 +100,8 @@ async def llm_plan(
     if llm is None:
         return None, LlmUsage()
     base_url, api_key, model = llm
+    # 用 replace 而不是 format：提示词里含 JSON 示例的花括号，format 会把它们当占位符
+    system_prompt = PROMPT.replace("{today}", datetime.now().strftime("%Y-%m-%d"))
     try:
         async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
             response = await client.post(
@@ -92,7 +112,7 @@ async def llm_plan(
                     "temperature": 0,
                     "response_format": {"type": "json_object"},
                     "messages": [
-                        {"role": "system", "content": PROMPT},
+                        {"role": "system", "content": system_prompt},
                         {"role": "user", "content": topic},
                     ],
                 },
@@ -104,9 +124,14 @@ async def llm_plan(
         items = _normalize_plan(data.get("questions") or [])
         if not items:
             return None, LlmUsage()
+        # 模型顺手把粗糙课题收窄成一句更准的标题：它是唯一看过全部子问题的角色。
+        # 挂在第一条上带出去，避免为了一个字段改动整条调用链的返回结构。
+        title = " ".join(str(data.get("title") or "").split())
+        if title:
+            items[0]["title"] = title[:120]
         usage = usage_from_payload(payload)
         if usage.total == 0:
-            estimate = estimate_tokens(PROMPT, topic, content)
+            estimate = estimate_tokens(system_prompt, topic, content)
             usage = LlmUsage(prompt=estimate * 2 // 3, completion=estimate // 3)
         return items[:5], usage
     except Exception as exc:  # noqa: BLE001 - 任何异常都回退规则

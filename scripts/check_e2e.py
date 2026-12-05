@@ -28,12 +28,14 @@ from app.db.session import SessionLocal
 from app.services.runs import create_run, execute_run
 
 TOPICS = [
-    "Qdrant 与 Milvus 的性能与成本对比",
-    "RAG 与长上下文方案在企业知识库上的取舍",
-    "PostgreSQL 与 MySQL 在写多读少场景下的差异",
-    "C++ 内存序与原子操作的最佳实践",
-    "LangGraph 与 Temporal 在长流程编排上的差异",
-    "向量检索里 HNSW 与 IVF 的召回率与构建成本",
+    # 选型题面：官方文档与定价页都有明确答案，不依赖「同口径实测」
+    "近期主流大模型（OpenAI、Anthropic、DeepSeek）的能力与定价档位差异",
+    "MCP 协议是什么，它在 Agent 工具调用里解决什么问题",
+    "向量数据库的索引类型（HNSW、IVF）工作原理与适用场景",
+    # 热点/学术题面：论文与官方博客密集，且时效性强（拆题会带上当天日期）
+    "2025 年大模型推理侧优化的主要技术路线（量化、投机解码、KV 缓存）",
+    "近两年数学领域的重要进展与开放问题",
+    "Web 前端框架当前的选型考量（React、Vue、Svelte）",
 ]
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "evals" / "results"

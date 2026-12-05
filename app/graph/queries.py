@@ -183,8 +183,13 @@ def _verdict(text: str, query: str) -> str | None:
     if anchors:
         if not any(anchor in text.lower() for anchor in anchors):
             return "off_topic"
-        # 锚点命中、且两边语言不同：中文资料保留英文实体本就是常态，不再要求词覆盖率
+        # 锚点命中、两边语言不同：中文资料保留英文实体是常态，但只命中一个缩写
+        # 不算数——那正是「OpenAI」把应用商店页、网关部署帖拉进来的原因。
+        # 要求英文内容词命中一半，才认它真在讲这件事。
         if not _same_script(query, text):
+            latin_query = latin_terms(query)
+            if latin_query and len(latin_terms(text) & latin_query) / len(latin_query) < 0.5:
+                return "off_topic"
             return None
     if coverage(text, query) < 0.3:
         return "off_topic"

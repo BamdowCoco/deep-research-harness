@@ -422,7 +422,12 @@ async def _supplement_gaps(
 
 
 async def _write_report(
-    session: AsyncSession, run: Run, questions: list[str], llm: tuple[str, str, str] | None
+    session: AsyncSession,
+    run: Run,
+    questions: list[str],
+    llm: tuple[str, str, str] | None,
+    *,
+    title: str = "",
 ) -> tuple[Report, list[dict[str, Any]], dict[int, str]]:
     """生成报告并落库（可核查率先置 0，由 verifier 回填）。
 
@@ -433,10 +438,14 @@ async def _write_report(
     :param run: 当前运行。
     :param questions: 子问题。
     :param llm: 模型配置；``None`` 表示不调模型。
+    :param title: 拆题时收窄过的课题名；为空时沿用用户输入的课题。
     :return: ``(report, citations, source_id -> 原文)``。
     """
     from app.graph.report import build_report
     from app.graph.writer import llm_write_report, renumber_citations, strip_placeholder_rows
+
+    # 报告标题用收窄后的题名：读者要的是「这份研究在答什么」，不是复述一句粗糙输入
+    topic = title or run.topic
 
     rows = (
         await session.execute(
@@ -482,7 +491,7 @@ async def _write_report(
     writer_usage = LlmUsage()
     if llm is not None and evidences:
         written = await llm_write_report(
-            topic=run.topic, questions=kept_questions, evidences=evidences, llm=llm
+            topic=topic, questions=kept_questions, evidences=evidences, llm=llm
         )
         if written is not None:
             markdown, used, writer_usage = written
@@ -506,7 +515,7 @@ async def _write_report(
 
     if not markdown:
         markdown, citations = build_report(
-            topic=run.topic, questions=kept_questions or questions, evidences=evidences
+            topic=topic, questions=kept_questions or questions, evidences=evidences
         )
 
     # 表格里的「资料未说明」行：读者要的是数据，不是占位符
@@ -523,7 +532,7 @@ async def _write_report(
 
     # 报告产物自带标题：导出的 markdown 与页面共用同一份内容，标题不该只存在于页面外壳
     if not markdown.lstrip().startswith("# "):
-        markdown = f"# {run.topic}\n\n" + markdown.lstrip()
+        markdown = f"# {topic}\n\n" + markdown.lstrip()
 
     report = Report(run_id=run.id, markdown=markdown, citations=citations, verified_ratio=0.0)
     session.add(report)
@@ -774,13 +783,14 @@ async def _mark_interrupted(session: AsyncSession, run_id: str) -> None:
 
 async def _stage_planner(
     session: AsyncSession, run: Run, llm: tuple[str, str, str] | None
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], str]:
     """节点：拆题，并记账 token 与费用。
 
     :param session: 数据库会话。
     :param run: 当前运行。
     :param llm: 模型配置；``None`` 表示走规则拆题（调试模式或未配置）。
-    :return: ``(问题原句列表, 检索词列表)``——原句给读者看，短词拿去搜。
+    :return: ``(问题原句列表, 检索词列表, 收窄后的课题名)``——原句给读者看，短词拿去搜；
+        课题名为空串时沿用用户输入的课题。
     """
     await check_budget(session, run)
     step = await _start_step(session, run, "planner")
@@ -789,6 +799,8 @@ async def _stage_planner(
     questions = [item["question"] for item in plan]
     # 一条问题可能对应多条检索词（对比类问题按对象各搜一次），这里展平
     queries = [query for item in plan for query in item["queries"]]
+    # 模型把粗糙课题收窄成一句更准的标题，挂在第一条上带出来（见 planner.llm_plan）
+    title = str(plan[0].get("title") or "") if plan else ""
     cost_cents = _bill(run, usage, step)
     await _finish_step(
         session,
@@ -796,6 +808,7 @@ async def _stage_planner(
         output={
             "questions": questions,
             "queries": queries,
+            "title": title,
             "tokens": usage.total,
             "prompt_tokens": usage.prompt,
             "completion_tokens": usage.completion,
@@ -805,7 +818,7 @@ async def _stage_planner(
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
-    return questions, queries
+    return questions, queries, title
 
 
 #: 出现在 URL 或标题里说明这页更像一手资料，而不是转载/问答。
@@ -1195,13 +1208,20 @@ async def _stage_evidence(
 
 
 async def _stage_writer(
-    session: AsyncSession, run: Run, questions: list[str], llm: tuple[str, str, str] | None
+    session: AsyncSession,
+    run: Run,
+    questions: list[str],
+    llm: tuple[str, str, str] | None,
+    *,
+    title: str = "",
 ) -> None:
     """节点：按证据写带角标的报告（模型优先，规则兜底）。"""
     await check_budget(session, run)
     step = await _start_step(session, run, "writer")
     t0 = time.perf_counter()
-    _report, citations, _texts, writer_usage = await _write_report(session, run, questions, llm)
+    _report, citations, _texts, writer_usage = await _write_report(
+        session, run, questions, llm, title=title
+    )
     run_cost = _bill(run, writer_usage, step)
     await _finish_step(
         session,
@@ -1269,10 +1289,11 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         # 续跑：已经成功过的节点直接跳过，并复用它的输出当下游输入。
         planner_out = await _step_output(session, run.id, "planner")
         if planner_out is None:
-            questions, queries = await _stage_planner(session, run, llm)
+            questions, queries, title = await _stage_planner(session, run, llm)
         else:
             questions = [str(q) for q in planner_out.get("questions") or []]
             queries = [str(q) for q in planner_out.get("queries") or []] or questions
+            title = str(planner_out.get("title") or "")
             logger.info("run.resume", extra={"run_id": run.id, "skip": "planner"})
 
         if await _step_output(session, run.id, "search") is None:
@@ -1282,7 +1303,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
             await _stage_evidence(session, run, questions, queries)
 
         if await _step_output(session, run.id, "writer") is None:
-            await _stage_writer(session, run, questions, llm)
+            await _stage_writer(session, run, questions, llm, title=title)
 
         if await _step_output(session, run.id, "verifier") is None:
             await _stage_verifier(session, run)
