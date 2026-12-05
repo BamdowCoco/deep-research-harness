@@ -1,4 +1,4 @@
-﻿"""运行用例：创建、执行、查询。
+"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -661,6 +661,9 @@ async def _terminate(
     run.status = status
     run.finished_at = datetime.now()
     run.error = error
+    # 收尾时扫一遍：运行已经停了，任何还挂 running 的步骤都要落成 interrupted，
+    # 否则界面上会出现「任务已完成、但第 5 步仍在运行」的僵尸行（重复认领时会重跑节点）。
+    await _mark_interrupted(session, run.id)
     await session.commit()
 
 
@@ -897,6 +900,9 @@ _SEARCH_CONCURRENCY = 6
 _DEEP_SITES = 4
 _DEEP_PER_SITE = 2
 
+#: 检索服务自带分低于此值直接丢（DeepSeek 搜索：≥1.5 为优质，1.2 以下多为二手站）。
+_MIN_SEARCH_SCORE = 1.2
+
 
 def _is_shallow(url: str) -> bool:
     """这条 URL 是不是「站点首页 / 栏目首页」——这类页面通常只有导航与口号。
@@ -982,6 +988,11 @@ async def _stage_search(
             if hit.url in seen:
                 continue
             seen.add(hit.url)
+            # 检索服务自带的排序分优先：DeepSeek 搜索标 ≥1.5 为优质，低于 1.2 的基本是
+            # 二手站与跑题页。这个信号比我们按字面重合算的覆盖率可靠，先用它一刀切。
+            if hit.score is not None and hit.score < _MIN_SEARCH_SCORE:
+                dropped["low_quality"] = dropped.get("low_quality", 0) + 1
+                continue
             # 准入：查词页、与检索词几乎无交集的页面在抓正文前就挡掉
             reason = reject_reason(hit.url, hit.title, hit.snippet, query)
             if reason:
@@ -1402,6 +1413,8 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         run.status = RunStatus.COMPLETED
         run.used_steps = await _next_seq(session, run.id) - 1
         run.finished_at = datetime.now()
+        # 同 _terminate：跑完了就不该有步骤还挂在 running（重复认领会留下第二份节点）
+        await _mark_interrupted(session, run.id)
         await session.commit()
         return _summary(run, questions, sources, started)
     except RunCancelled as exc:  # 取消是正常终态，不记为失败

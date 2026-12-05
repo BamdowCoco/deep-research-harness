@@ -1,4 +1,4 @@
-"""抓取正文：检索只给摘要，报告要引用原文。
+﻿"""抓取正文：检索只给摘要，报告要引用原文。
 
 职责
     - 给定若干 URL，取回 HTML 并用 trafilatura 抽正文；
@@ -35,7 +35,7 @@ _HEADERS = {
 _MAX_CHARS = 4000
 #: 单请求超时。抓不到正文就退回摘要，所以宁可早点放弃：8 秒的设定会让慢站点
 #: 把整个检索段拖长近一倍，而这类站点即使抓回来常常也只有反爬页。
-_DEFAULT_TIMEOUT = 5.0
+_DEFAULT_TIMEOUT = 3.0
 
 
 def _extract(html: str) -> str:
@@ -95,7 +95,7 @@ async def fetch_html(url: str, *, timeout: float = _DEFAULT_TIMEOUT) -> str:
 
 
 async def fetch_texts(
-    urls: list[str], *, concurrency: int = 6, timeout: float = _DEFAULT_TIMEOUT
+    urls: list[str], *, concurrency: int = 10, timeout: float = _DEFAULT_TIMEOUT
 ) -> dict[str, str]:
     """并发抓多页正文。
 

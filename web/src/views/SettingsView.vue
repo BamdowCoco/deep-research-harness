@@ -274,10 +274,15 @@ onMounted(load);
           @change="saveSettings({ search_provider: ($event.target as HTMLSelectElement).value }).then((d) => (settings = d))"
         >
           <option value="mock">Mock（离线）</option>
+          <option value="deepseek">DeepSeek 官方搜索（复用上面的 key）</option>
+          <option value="tavily">Tavily（需 TAVILY_API_KEY）</option>
           <option value="searxng">SearXNG（自建）</option>
-          <option value="bing">Bing（直连，无需容器）</option>
+          <option value="bing">Bing（直连，无需 key）</option>
         </select>
-        <div class="hint" style="margin-top: 6px">SearXNG 需要先起服务，否则检索会失败。</div>
+        <div class="hint" style="margin-top: 6px">
+          直连 Bing 只拿得到标题与摘要；DeepSeek 搜索支持 site: 语法并回传正文，
+          推荐优先用它（与上面的模型 key 共用鉴权）。
+        </div>
       </div>
 
       <div class="hint" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); line-height: 1.75">

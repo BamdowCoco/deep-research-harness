@@ -25,6 +25,9 @@ class SearchHit:
     title: str
     url: str
     snippet: str
+    #: 检索服务自带的排序分（0–3，越高越优质）；``None`` 表示该服务不提供。
+    #: 它综合了相关性、权威性、时效性，比我们自己按字面重合算的分可靠得多。
+    score: float | None = None
 
     @property
     def domain(self) -> str:
@@ -293,11 +296,13 @@ class DeepSeekSearch:
                 continue
             # 正文优先（需要时），其次长摘要；snippet 只有 100–200 字，信息量最弱
             body = str(item.get("content") or "") or str(item.get("summary") or "")
+            raw_score = item.get("rerank_score")
             hits.append(
                 SearchHit(
                     title=str(item.get("title") or url),
                     url=url,
                     snippet=(body or str(item.get("snippet") or ""))[:800],
+                    score=float(raw_score) if raw_score is not None else None,
                 )
             )
         return hits[:limit]
