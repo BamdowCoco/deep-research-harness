@@ -309,18 +309,15 @@ async def _judge_evidence(
     count = 0
     per_question: dict[str, int] = {}
 
+    # 第一阶段：为每个问题收集候选句并并发判定。
+    # 之前是「逐题串行」：5 个问题 × 每次 40–60 秒，单节点 300 秒都跑不完，
+    # 直接被租约回收、反复重跑（实测同题连跑 5 次、最长 305 秒）。
+    plans: list[tuple[str, list[tuple[Source, str, float]]]] = []
     for question in questions:
-        # 取证是逐题串行、每题一次模型调用；不在这里查取消位，
-        # 用户点取消后要等整轮跑完（实测 100 秒以上）才停。
         await check_cancelled(session, run)
-        before = len(seen)
         if llm is None:
-            await _extract_for_question(session, run, question, sources, seen)
-            per_question[question] = len(seen) - before
-            count += per_question[question]
+            plans.append((question, []))
             continue
-
-        # 第一步：每个来源取至多 3 句候选，凑成一个批量交给模型判定
         candidates: list[tuple[Source, str, float]] = []
         for source in sources:
             for quote, score in extract_quotes(
@@ -328,40 +325,55 @@ async def _judge_evidence(
             ):
                 if dedup_key(quote) not in seen:
                     candidates.append((source, quote, score))
-
-        # 一次判定喂给模型的候选句要有上限：来源多时（盘点题常 20+ 来源）
-        # 每题能凑出上百条，单次调用拖到 4 分钟以上，直接超过租约被回收、反复重跑。
-        # 规则分已按相关度排过序，取前 N 条即可。
         candidates.sort(key=lambda item: -item[2])
-        candidates = candidates[:_JUDGE_CANDIDATES]
-        if not candidates:
-            per_question[question] = 0
-            continue
+        plans.append((question, candidates[:_JUDGE_CANDIDATES]))
 
-        keep = list(range(len(candidates)))
-        judged = await judge_sentences(question, [quote for _s, quote, _sc in candidates], llm)
-        if judged is not None:
-            keep, usage = judged
-            if step is not None:
-                _bill(run, usage, step)
-        # 每题最多留 3 条，够写一段结论，又不至于把上下文塞满
-        for index in keep[:_EVIDENCE_PER_QUESTION]:
-            source, quote, score = candidates[index]
-            key = dedup_key(quote)
-            if key in seen:
-                continue
-            seen.add(key)
-            session.add(
-                Evidence(
-                    run_id=run.id,
-                    source_id=source.id,
-                    quote=quote,
-                    question=question[:300],
-                    verdict="support" if score >= 0.12 else "neutral",
-                    relevance=score,
-                    dedup_key=key,
-                )
+    gate = asyncio.Semaphore(_JUDGE_CONCURRENCY)
+    usages: list[LlmUsage] = []
+
+    async def _judge(question: str, cands: list[tuple[Source, str, float]]):
+        """判定单个问题的候选句；并发度由 gate 控制。"""
+        if llm is None or not cands:
+            return list(range(len(cands))), None
+        async with gate:
+            judged = await judge_sentences(
+                question, [quote for _s, quote, _sc in cands], llm
             )
+        if judged is None:
+            return list(range(len(cands))), None
+        keep, usage = judged
+        return keep, usage
+
+    results = await asyncio.gather(*(_judge(q, c) for q, c in plans))
+    for (_question, _cands), (_keep, usage) in zip(plans, results, strict=True):
+        if usage is not None:
+            usages.append(usage)
+    if usages and step is not None:
+        _bill(run, sum(usages, LlmUsage()), step)
+
+    # 第二阶段：按原顺序写库（共用同一个 session，必须串行）
+    for (question, cands), (keep, _usage) in zip(plans, results, strict=True):
+        before = len(seen)
+        if llm is None:
+            await _extract_for_question(session, run, question, sources, seen)
+        else:
+            for index in keep[:_EVIDENCE_PER_QUESTION]:
+                source, quote, score = cands[index]
+                key = dedup_key(quote)
+                if key in seen:
+                    continue
+                seen.add(key)
+                session.add(
+                    Evidence(
+                        run_id=run.id,
+                        source_id=source.id,
+                        quote=quote,
+                        question=question[:300],
+                        verdict="support" if score >= 0.12 else "neutral",
+                        relevance=score,
+                        dedup_key=key,
+                    )
+                )
         per_question[question] = len(seen) - before
         count += per_question[question]
     return count, per_question
@@ -375,6 +387,8 @@ _MAX_PAGE_CHARS = 4000
 #: 证据配额：表格类页面一行就是一条事实（价格、规格各一行），掐到 3 条会把
 #: 同一个价格表的前三行（模型名、版本、输出长度）留下、把真正要的价格行截掉。
 #: 一次「能否回答问题」判定的候选句上限：太多会把单次调用拖到数分钟。
+#: 判定并发度：5 个问题串行时单节点能跑到 300 秒，并发 3 路可压到 1/2 以下。
+_JUDGE_CONCURRENCY = 3
 _JUDGE_CANDIDATES = 24
 _EVIDENCE_PER_SOURCE = 6
 _EVIDENCE_PER_QUESTION = 8
