@@ -24,7 +24,7 @@ from app.graph.budget import check as check_budget
 from app.graph.evidence_judge import judge_sentences
 from app.graph.planner import plan_questions
 from app.graph.profile_agent import generate_profile
-from app.graph.profiles import brief, keyword_profile
+from app.graph.profiles import brief, keyword_profile, profile_from_output
 from app.graph.queries import (
     coverage,
     is_foreign_page,
@@ -947,6 +947,50 @@ async def _mark_interrupted(session: AsyncSession, run_id: str) -> None:
     await session.commit()
 
 
+async def _stage_profile(
+    session: AsyncSession, run: Run, llm: tuple[str, str, str] | None
+) -> tuple[Any, LlmUsage]:
+    """节点：判断课题类型并产出研究画像。
+
+    单独成节点（而不是塞进拆题里）有两个原因：
+    一是运行详情能看出「这题被当成哪一类」；二是画像可复用、可回溯，
+    拆题跑偏时先看这一行就能判断是分类错了还是资料没找到。
+
+    :param session: 数据库会话。
+    :param run: 当前运行。
+    :param llm: 模型配置；``None`` 时只走关键词分类。
+    :return: ``(画像, 生成画像的用量)``。
+    """
+    await check_budget(session, run)
+    step = await _start_step(session, run, "profile")
+    t0 = time.perf_counter()
+    usage = LlmUsage()
+    profile = keyword_profile(run.topic)
+    generated = False
+    # 预设覆盖不到（退回通用研究）时，让模型现场写一份；
+    if profile.archetype == "通用研究" and llm is not None:
+        made = await generate_profile(run.topic, llm)
+        if made is not None:
+            profile, usage = made
+            generated = True
+    _bill(run, usage, step)
+    await _finish_step(
+        session,
+        step,
+        output={
+            "archetype": profile.archetype,
+            "dimensions": list(profile.dimensions),
+            "source_types": list(profile.source_types),
+            "brief": brief(profile),
+            "generated": generated,
+            "tokens": usage.total,
+        },
+        latency_ms=int((time.perf_counter() - t0) * 1000),
+        run=run,
+    )
+    return profile, usage
+
+
 async def _stage_planner(
     session: AsyncSession, run: Run, llm: tuple[str, str, str] | None
 ) -> tuple[list[str], list[str], str]:
@@ -959,15 +1003,15 @@ async def _stage_planner(
         课题名为空串时沿用用户输入的课题。
     """
     await check_budget(session, run)
+    # 画像先于拆题：它是独立节点，先落步骤再开 planner，否则界面上顺序颠倒
+    profile_out = await _step_output(session, run.id, "profile")
+    profile_usage = LlmUsage()
+    if profile_out is not None:
+        profile = profile_from_output(profile_out, run.topic)
+    else:
+        profile, profile_usage = await _stage_profile(session, run, llm)
     step = await _start_step(session, run, "planner")
     t0 = time.perf_counter()
-    profile = keyword_profile(run.topic)
-    # 预设覆盖不到（退回通用研究）时，让模型现场写一份画像；失败仍用通用画像
-    profile_usage = LlmUsage()
-    if profile.archetype == "通用研究" and llm is not None:
-        made = await generate_profile(run.topic, llm)
-        if made is not None:
-            profile, profile_usage = made
     plan, usage = await plan_questions(run.topic, llm, profile_brief=brief(profile))
     # 影响/趋势类课题：价格与规格题最多留一条。
     # 提示词已经写明这条规则，但模型反复把「行业影响」拆成「API 定价 + 参数」——

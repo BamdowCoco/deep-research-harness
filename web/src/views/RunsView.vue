@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { deleteRun, listRuns, statusLabel, statusTone, toRunRow } from "../api";
@@ -190,7 +190,7 @@ function pct(used: number, max: number) {
           </td>
           <td>
             <div class="topic-cell" :title="r.topic">{{ shortTopic(r.topic) }}</div>
-            <div class="hint mono">{{ r.id }} · {{ r.sandbox ? "允许代码执行" : "仅检索" }}</div>
+            <div class="hint mono run-meta">{{ r.id }} · {{ r.sandbox ? "允许代码执行" : "仅检索" }}</div>
           </td>
           <td><span class="pill" :class="statusTone(r.status)"><i class="dot" />{{ statusLabel(r.status) }}</span></td>
           <td class="num mono">{{ r.steps }} / {{ r.maxSteps }}</td>
@@ -227,6 +227,8 @@ function pct(used: number, max: number) {
 /* 表格用固定布局：自动布局下各列宽由内容撑开，长课题会把单元格撑破、
    并把状态胶囊压到文字下面。固定布局 + 列宽后，课题列自己换行，其他列不移动。 */
 .runs-table { table-layout: fixed; width: 100%; }
+/* id 行不换行：固定布局下它会顶出单元格、压到状态列上；截断即可 */
+.run-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .runs-table .col-status { width: 96px; }
 .runs-table .col-steps { width: 84px; }
 .runs-table .col-budget { width: 168px; }

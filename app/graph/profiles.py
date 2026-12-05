@@ -251,3 +251,27 @@ __all__ = [
     "sanitize",
     "re",
 ]
+
+def profile_from_output(output: dict, topic: str) -> ResearchProfile:
+    """把 profile 节点写进 ``run_steps`` 的输出还原成画像。
+
+    :param output: 步骤输出的字典（含 archetype / dimensions / source_types / brief）。
+    :param topic: 研究课题，用于兜底。
+    :return: 画像；字段缺失时退回关键词分类。
+    """
+    archetype = str(output.get("archetype") or "").strip()
+    dimensions = tuple(str(item) for item in output.get("dimensions") or [])
+    if not archetype or not dimensions:
+        return keyword_profile(topic)
+    return sanitize(
+        ResearchProfile(
+            archetype=archetype,
+            dimensions=dimensions,
+            source_types=tuple(str(item) for item in output.get("source_types") or []),
+            search_qualifiers=(),
+            question_style="",
+            report_shape="",
+            acceptance="",
+            hints=(),
+        )
+    )

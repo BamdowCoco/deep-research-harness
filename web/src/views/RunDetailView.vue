@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -232,20 +232,26 @@ const canCancel = computed(
   <div class="page-head">
     <div style="min-width: 0">
       <h1 style="font-size: 18px">{{ run.topic }}</h1>
-      <!-- 标题被 agent 收窄过时，把用户最初写的课题留一行，避免"这题我没问过" -->
-      <div v-if="originalTopic && originalTopic !== run.topic" class="hint" style="margin-top: 2px">
-        原始课题：{{ originalTopic }}
+      <!-- 原始课题与画像放在同一行，用竖线隔开：两者都是「这题本来是什么/被当成什么」 -->
+      <div
+        v-if="(originalTopic && originalTopic !== run.topic) || profileName"
+        class="hint topic-sub"
+      >
+        <template v-if="originalTopic && originalTopic !== run.topic">
+          原始课题：{{ originalTopic }}
+        </template>
+        <template v-if="originalTopic && originalTopic !== run.topic && profileName">
+          <span class="sep">|</span>
+        </template>
+        <template v-if="profileName">画像：{{ profileName }}</template>
       </div>
+      <!-- 第一行：id + 更新时间 + 状态（状态靠右，与文字同一基线） -->
       <div class="sub meta-row">
         <span class="mono">{{ run.id }}</span>
         <span>更新 {{ run.updatedAt }}</span>
-      </div>
-      <!-- 状态/实时/画像单独一行：混在 id 与更新时间后面会挤成一段、胶囊也对不齐 -->
-      <div class="sub meta-row">
+        <span class="spacer" />
         <span class="pill" :class="statusTone(run.status)"><i class="dot" />{{ statusLabel(run.status) }}</span>
         <span v-if="live" class="pill run live"><i class="dot" />实时</span>
-        <!-- 研究画像：这一轮按哪类课题在拆，排查"拆歪了"时先看它 -->
-        <span v-if="profileName" class="pill">画像：{{ profileName }}</span>
       </div>
     </div>
     <div class="actions">
@@ -461,4 +467,7 @@ const canCancel = computed(
   line-height: 1.6;
 }
 .meta-row + .meta-row { margin-top: 4px; }
+.spacer { flex: 1; }
+.topic-sub { margin-top: 2px; line-height: 1.6; word-break: break-word; }
+.topic-sub .sep { margin: 0 8px; color: var(--muted); }
 </style>
