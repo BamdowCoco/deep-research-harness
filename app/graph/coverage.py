@@ -20,6 +20,10 @@ from __future__ import annotations
 MIN_EVIDENCE = 2
 #: 只有一条证据时，相关度要达到这个分数才留下。
 WEAK_BUT_OK_SCORE = 0.3
+#: 多条证据里必须有一条达到这个相关度，否则视为「凑数证据」。
+#: 理由：审计里出现过「5 条证据、3 条是别的厂商和代码片段」仍被判答得动的情况——
+#: 光数条数会被垃圾证据骗过去。
+STRONG_EVIDENCE_SCORE = 0.18
 
 
 def select_answerable(
@@ -28,20 +32,25 @@ def select_answerable(
     *,
     min_evidence: int = MIN_EVIDENCE,
     weak_score: float = WEAK_BUT_OK_SCORE,
+    strong_score: float = STRONG_EVIDENCE_SCORE,
 ) -> tuple[list[str], list[str]]:
-    """按证据量把问题分成「写进正文」与「资料不足」。
+    """按证据量与最强证据的相关度，把问题分成「写进正文」与「资料不足」。
 
     :param questions: 拆出来的问题（保持原顺序）。
     :param stats: ``问题 -> (证据条数, 最高相关度)``。
     :param min_evidence: 至少几条证据才算答得动。
     :param weak_score: 只有一条证据时，允许留下的最低相关度。
+    :param strong_score: 多条证据时，最高相关度必须达到的线。
     :return: ``(保留的问题, 被裁掉的问题)``。
     """
     kept: list[str] = []
     dropped: list[str] = []
     for question in questions:
         count, best = stats.get(question, (0, 0.0))
-        if count >= min_evidence or (count >= 1 and best >= weak_score):
+        # 多条：既要有量，也要有一条真正强的；单条：必须强到能独立支撑。
+        if count >= min_evidence and best >= strong_score:
+            kept.append(question)
+        elif count >= 1 and best >= weak_score:
             kept.append(question)
         else:
             dropped.append(question)

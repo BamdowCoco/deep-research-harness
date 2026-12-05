@@ -115,6 +115,46 @@ _PLACEHOLDER = re.compile(
 _SEPARATOR = re.compile(r"^\|[\s:|-]+\|$")
 
 
+#: 结论段里可能出现的模型名；用它在正文里核对「结论提到的型号有没有被展开」。
+_MODEL_NAME = re.compile(
+    r"\b(GPT|Claude|Gemini|DeepSeek|Llama|Qwen|Kimi|GLM|Grok)[-\s]?[A-Za-z0-9.]*", re.I
+)
+
+
+def prune_unbacked_conclusion(markdown: str) -> str:
+    """删掉结论里「正文从未展开过的型号」所在的那句话。
+
+    真实失败案例：结论推荐「GPT-6.2 Astra / GPT-6.2 Sol」，正文从
+    「## 1.」往后一次都没出现这两个名字——结论凭空多出两个型号，读者无从核对。
+    宁可结论少一句，也不要出现无出处的推荐。
+
+    :param markdown: 报告正文。
+    :return: 处理后的正文；没有结论段或删完为空时原样返回。
+    """
+    match = re.search(r"^##\s*结论\s*$", markdown, re.M)
+    if not match:
+        return markdown
+    start = match.end()
+    nxt = re.search(r"^##\s+", markdown[start:], re.M)
+    end = start + (nxt.start() if nxt else len(markdown) - start)
+    conclusion = markdown[start:end]
+    body = markdown[: match.start()] + markdown[end:]
+
+    sentences = re.split(r"(?<=[。！？])", conclusion)
+    kept: list[str] = []
+    removed = 0
+    for sentence in sentences:
+        names = [m.group(0).strip() for m in _MODEL_NAME.finditer(sentence)]
+        if names and any(name.lower() not in body.lower() for name in names):
+            removed += 1
+            continue
+        kept.append(sentence)
+    new_conclusion = "".join(kept).strip()
+    if not new_conclusion or removed == 0:
+        return markdown
+    return markdown[:start] + "\n" + new_conclusion + "\n" + markdown[end:]
+
+
 def strip_citation_column(markdown: str) -> str:
     """把表格里的「依据 / 出处 / 来源 / 引用」列整列删掉。
 

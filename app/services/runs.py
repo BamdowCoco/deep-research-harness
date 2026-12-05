@@ -1,4 +1,4 @@
-"""运行用例：创建、执行、查询。
+﻿"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -508,6 +508,7 @@ async def _write_report(
     from app.graph.report import build_report
     from app.graph.writer import (
         llm_write_report,
+        prune_unbacked_conclusion,
         renumber_citations,
         strip_citation_column,
         strip_placeholder_rows,
@@ -591,6 +592,8 @@ async def _write_report(
     markdown = strip_placeholder_rows(markdown)
     # 表格里不要「依据/来源」列：引用写在表格前后，列只放事实
     markdown = strip_citation_column(markdown)
+    # 结论里提到、正文却没展开的型号，整句删掉——无出处的推荐比少一句更糟
+    markdown = prune_unbacked_conclusion(markdown)
 
     # 被裁掉的问题要明说：读者需要知道「这份报告没答哪一问」，而不是以为报告只答了这些。
     # 措辞按「研究限制」写，不写「本报告覆盖 x/y」——那是流水线的统计，
