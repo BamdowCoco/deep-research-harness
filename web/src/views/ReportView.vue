@@ -317,7 +317,7 @@ const rendered = computed(() => {
   border-bottom: 1px solid var(--line); letter-spacing: 0.01em;
 }
 .report h4 { font-size: 14px; margin: 14px 0 6px; color: #303a4d; }
-.report p, .report li { font-size: 13.5px; line-height: 1.75; }
+.report p, .report li { font-size: 14px; line-height: 1.8; }
 .report p { margin: 8px 0; }
 .report ul, .report ol { padding-left: 18px; margin: 6px 0 10px; }
 .report li { margin: 4px 0; }
@@ -341,7 +341,9 @@ const rendered = computed(() => {
 
 .report a.cite {
   text-decoration: none; font: 600 12px var(--mono); color: var(--indigo);
-  background: var(--indigo-soft); border-radius: 4px; padding: 1px 5px; margin-left: 2px;
+  background: var(--indigo-soft); border-radius: 4px; margin-left: 2px;
+  /* 可点击的元素要有够大的点击区：表格里的角标尤其小 */
+  display: inline-block; padding: 3px 6px; line-height: 18px;
 }
 .report a.cite:hover { background: #dfe3ff; }
 .report a.src { color: var(--indigo); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }

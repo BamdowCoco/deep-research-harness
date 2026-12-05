@@ -6,6 +6,7 @@ W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定�
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime
 from typing import Any
@@ -773,6 +774,45 @@ def _authority_score(hit: Any) -> int:
     return score
 
 
+_LATIN_TOKEN = re.compile(r"[A-Za-z]{3,}")
+
+
+def _looks_relevant(page_text: str, query: str) -> bool:
+    """页面是否真的和这条检索词有关。
+
+    规则分两种：
+    - 检索词里带英文实体词（qdrant / milvus / postgresql…）时，**页面必须出现其中之一**。
+      这一条挡掉了绝大多数噪声：词典站、国学站不会出现这些词。
+    - 纯中文检索词没有这种硬锚点，退回二元组重合度（阈值 0.05）。
+
+    :param page_text: 标题 + 正文前若干字。
+    :param query: 当初用来搜它的检索词。
+    :return: 相关返回 True。
+    """
+    haystack = page_text.lower()
+    tokens = {token.lower() for token in _LATIN_TOKEN.findall(query)}
+    if tokens:
+        return any(token in haystack for token in tokens)
+    return _text_overlap(page_text, query) >= 0.05
+
+
+def _text_overlap(page_text: str, query: str) -> float:
+    """页面文本与检索词的二元组重合度（交集 / 检索词片段数）。
+
+    :param page_text: 标题 + 正文前若干字。
+    :param query: 当初用来搜它的检索词。
+    :return: 0–1；检索词为空返回 0。
+    """
+    def grams(text: str) -> set[str]:
+        clean = "".join(text.split())
+        return {clean[i : i + 2] for i in range(len(clean) - 1)}
+
+    query_grams = grams(query)
+    if not query_grams:
+        return 0.0
+    return len(grams(page_text) & query_grams) / len(query_grams)
+
+
 def _rank_hits(hits: list[Any]) -> list[Any]:
     """按「一手程度」排序；同分时保留引擎原顺序（sorted 是稳定的）。"""
     return sorted(hits, key=lambda item: -_authority_score(item))
@@ -806,7 +846,7 @@ async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> 
             if hit.url in seen:
                 continue
             seen.add(hit.url)
-            pending.append(hit)
+            pending.append((hit, query))
 
     # 二轮补搜（site: 限定）试过两轮，added 均为 0：正则化的域名发现换不来新页面，
     # 只多两次检索开销，因此撤掉；改进放到排序信号上（_authority_score）。
@@ -814,12 +854,31 @@ async def _stage_search(session: AsyncSession, run: Run, queries: list[str]) -> 
 
     # 全局按「一手程度」排序后再取抓取目标：不排序的话，第一条查询命中的
     # 二手转载会把名额占满，后面几轮搜到的官方文档根本轮不到抓正文。
-    pending = _rank_hits(pending)
+    pending = [(hit, query) for hit, query in pending]
+    pending.sort(key=lambda pair: -_authority_score(pair[0]))
 
     # 只抓前几条的正文：摘要当线索，正文才是证据来源；抓不到的退回摘要
-    targets = [hit.url for hit in pending[:_FETCH_LIMIT]]
+    targets = [hit.url for hit, _query in pending[:_FETCH_LIMIT]]
     fetched = await fetch_texts(targets)
     fetched_ok = sum(1 for text in fetched.values() if text)
+
+    # 正文与检索词毫不相干就丢掉：搜索引擎偶尔会返回「汉语国学」「查古诗」这类噪声页，
+    # 它们会把证据位挤掉。用二元组重合度做一次粗筛，阈值压得很低，只挡明显无关的。
+    filtered: list[Any] = []
+    for hit, query in pending:
+        body = fetched.get(hit.url) or ""
+        page_text = f"{hit.title} {body[:800]}"
+        if body and not _looks_relevant(page_text, query):
+            logger.info(
+                "search.drop_irrelevant",
+                extra={"url": hit.url, "query": query},
+            )
+            continue
+        filtered.append(hit)
+    if len(filtered) >= 3:
+        pending = filtered
+    else:
+        pending = [hit for hit, _query in pending]
 
     # 抓到正文的来源足够时，丢掉「只有摘要」的：摘要页通常是转载，
     # 放进证据池会把一手来源的引用位挤掉。不足 3 篇时才回退保留摘要。

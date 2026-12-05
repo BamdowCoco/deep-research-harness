@@ -1,0 +1,68 @@
+{
+  "generated_at": "2026-12-05T16:07:50",
+  "rows": [
+    {
+      "topic": "Qdrant 与 Milvus 的性能与成本对比",
+      "run_id": "b42a8b25-5d6d-4317-9c24-e69a987d104f",
+      "status": "completed",
+      "questions": 5,
+      "sources": 9,
+      "domains": [
+        "blog.csdn.net",
+        "docs.zilliz.com.cn",
+        "milvus.docpage.cn",
+        "milvus.io",
+        "qdrant.org.cn",
+        "qdrant.tech",
+        "www.cnblogs.com"
+      ],
+      "evidence": 45,
+      "covered_questions": 5,
+      "citations": 17,
+      "verified_ratio": 1.0,
+      "chars": 2193
+    },
+    {
+      "topic": "RAG 与长上下文方案在企业知识库上的取舍",
+      "run_id": "e8595836-7ed2-4dc2-8e84-d17d3b9e29eb",
+      "status": "completed",
+      "questions": 5,
+      "sources": 9,
+      "domains": [
+        "baike.baidu.com",
+        "blog.csdn.net",
+        "global.bing.com",
+        "work.weixin.qq.com",
+        "www.gsxt.gov.cn",
+        "www.iciba.com",
+        "www.qcc.com"
+      ],
+      "evidence": 21,
+      "covered_questions": 5,
+      "citations": 17,
+      "verified_ratio": 1.0,
+      "chars": 1847
+    },
+    {
+      "topic": "PostgreSQL 与 MySQL 在写多读少场景下的差异",
+      "run_id": "36e8a3d1-efac-4678-8561-15b73e01cf92",
+      "status": "completed",
+      "questions": 5,
+      "sources": 8,
+      "domains": [
+        "baike.baidu.com",
+        "developer.aliyun.com",
+        "postgresql.ac.cn",
+        "www.hanyuguoxue.com",
+        "www.hgcha.com",
+        "www.postgresql.org",
+        "www.runoob.com"
+      ],
+      "evidence": 28,
+      "covered_questions": 5,
+      "citations": 7,
+      "verified_ratio": 1.0,
+      "chars": 1794
+    }
+  ]
+}
