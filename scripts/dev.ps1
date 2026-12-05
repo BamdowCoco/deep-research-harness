@@ -106,18 +106,36 @@ function Start-Service($svc, [hashtable]$pids) {
     Write-Host ("  {0,-7} 已启动 PID {1}（日志 {2}）" -f $name, $proc.Id, $outLog) -ForegroundColor Green
 }
 
+function Invoke-TaskKill([int]$processId) {
+    # taskkill 失败（进程已退出 / 权限不足 / 子进程仍在收尾）属正常情况：
+    # 先临时放宽容错，否则 native stderr 会把整个 stop 流程打断
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $null = taskkill /PID $processId /T /F 2>&1
+    } catch {
+        # 忽略：下面按端口兜底还会再试一次
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 function Stop-ByPid([int]$processId, [string]$name) {
     if (-not (Test-Alive $processId)) { return }
     # /T 连同子进程一起结束：uv 会派生 python，uvicorn 也可能再起 reload 子进程
-    & taskkill /PID $processId /T /F 2>$null | Out-Null
-    Write-Host ("  {0,-7} 已停止 PID {1}" -f $name, $processId) -ForegroundColor Green
+    Invoke-TaskKill $processId
+    if (Test-Alive $processId) {
+        Write-Host ("  {0,-7} 停止 PID {1} 时被拒绝，交给端口兜底" -f $name, $processId) -ForegroundColor Yellow
+    } else {
+        Write-Host ("  {0,-7} 已停止 PID {1}" -f $name, $processId) -ForegroundColor Green
+    }
 }
 
 function Stop-ByPort([int]$port, [string]$name) {
     if (-not (Test-Port $port)) { return }
     $owner = Get-PortOwner $port
     if ($owner) {
-        & taskkill /PID $owner /T /F 2>$null | Out-Null
+        Invoke-TaskKill $owner
         Write-Host ("  {0,-7} 端口 {1} 仍被 PID {2} 占用，已清理" -f $name, $port, $owner) -ForegroundColor Yellow
     }
 }

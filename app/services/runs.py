@@ -439,6 +439,11 @@ async def _write_report(
         for index, (evidence, source) in enumerate(ordered)
     ]
 
+    # 冲突检测在编号之后做：报告里要能用 [n] 指向双方来源
+    from app.graph.conflicts import detect_conflicts
+
+    conflicts = detect_conflicts(evidences)
+
     markdown = ""
     citations: list[dict[str, Any]] = []
     if llm is not None and evidences:
@@ -469,6 +474,29 @@ async def _write_report(
         markdown, citations = build_report(
             topic=run.topic, questions=questions, evidences=evidences
         )
+        mapping = {item["n"]: item["n"] for item in citations}
+
+    # 冲突小节：双方都被正文引用时用 [n] 标注；没被引用的那方退化成「标题 + URL」，
+    # 不能因为模型没引用就把分歧藏掉——那正是读者最需要看到的信息。
+    if conflicts:
+        lines = ["", "## 争议与分歧", ""]
+        for conflict in conflicts:
+            left_item = evidences[conflict["a"]]
+            right_item = evidences[conflict["b"]]
+
+            def label(item: dict[str, Any]) -> str:
+                number = mapping.get(item["n"])
+                if number is not None:
+                    return f"[{number}]"
+                return f"「{item['title'] or item['url']}」（{item['url']}）"
+
+            kind = "数字不一致" if conflict["type"] == "number" else "表述相反"
+            lines.append(
+                f"- {label(left_item)} 与 {label(right_item)} {kind}："
+                f"前者称「{conflict['quote_a']}」，后者称「{conflict['quote_b']}」。"
+                "建议以官方文档或更新更近的资料为准。"
+            )
+        markdown = markdown.rstrip() + "\n" + "\n".join(lines) + "\n"
 
     # 报告产物自带标题：导出的 markdown 与页面共用同一份内容，标题不该只存在于页面外壳
     if not markdown.lstrip().startswith("# "):
@@ -480,7 +508,7 @@ async def _write_report(
     await session.refresh(report)
 
     texts = {source.id: (source.text or "") for _, source in rows}
-    return report, citations, texts
+    return report, citations, texts, conflicts
 
 
 async def _verify_report(
@@ -866,11 +894,11 @@ async def _stage_writer(
     await check_budget(session, run)
     step = await _start_step(session, run, "writer")
     t0 = time.perf_counter()
-    _report, citations, _texts = await _write_report(session, run, questions, llm)
+    _report, citations, _texts, conflicts = await _write_report(session, run, questions, llm)
     await _finish_step(
         session,
         step,
-        output={"citations": len(citations)},
+        output={"citations": len(citations), "conflicts": len(conflicts)},
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
 

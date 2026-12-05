@@ -14,3 +14,24 @@ search:
     - html
     - json
   safe_search: 0
+
+# 本机网络实测：duckduckgo / google / brave / bing 一律超时（被墙或限流），
+# 每次查询都要白等 10 秒；sogou 与 360search 可正常返回。
+# 换到能直连外网的机器上，把这几条 disabled 改成 false 即可。
+engines:
+  - name: sogou
+    disabled: false
+  - name: 360search
+    disabled: false
+  - name: duckduckgo
+    disabled: true
+  - name: google
+    disabled: true
+  - name: google cse
+    disabled: true
+  - name: brave
+    disabled: true
+  - name: startpage
+    disabled: true
+  - name: qwant
+    disabled: true
