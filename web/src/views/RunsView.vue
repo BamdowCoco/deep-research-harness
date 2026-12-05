@@ -175,7 +175,7 @@ function pct(used: number, max: number) {
             />
           </td>
           <td>
-            <div style="font-weight: 500">{{ r.topic }}</div>
+            <div class="topic-cell" :title="r.topic">{{ r.topic }}</div>
             <div class="hint mono">{{ r.id }} · {{ r.sandbox ? "允许代码执行" : "仅检索" }}</div>
           </td>
           <td><span class="pill" :class="statusTone(r.status)"><i class="dot" />{{ statusLabel(r.status) }}</span></td>
@@ -208,6 +208,18 @@ function pct(used: number, max: number) {
 </template>
 
 <style>
+/* 课题可能是一整句长问题（拆题后的子问题也可能很长）：
+   限制两行、超出省略，避免把整张表的行高撑开；完整内容看 title 提示。 */
+.topic-cell {
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
+  max-width: 46ch;
+}
 .pager {
   display: flex; justify-content: space-between; align-items: center;
   padding: 10px 14px; border-top: 1px solid var(--line);
