@@ -16,6 +16,25 @@ import {
   type ApprovalDto,
 } from "../api";
 import { formatDuration } from "../format";
+
+// 运行中的节点没有 latency_ms，用「首次看到它 running 的时刻」起算，
+// 每秒重算一次，界面上的耗时才会一秒一秒地涨，而不是一直显示「进行中」。
+const tick = ref(Date.now());
+const stepStart = new Map<number, number>();
+let ticker: number | undefined;
+
+function liveElapsed(step: any): number {
+  if (step.ms) return step.ms;
+  if (!stepStart.has(step.seq)) stepStart.set(step.seq, Date.now());
+  return Math.max(0, tick.value - (stepStart.get(step.seq) as number));
+}
+
+onMounted(() => {
+  ticker = window.setInterval(() => (tick.value = Date.now()), 1000);
+});
+onUnmounted(() => {
+  if (ticker) window.clearInterval(ticker);
+});
 import { runs as mockRuns, steps as mockSteps } from "../data";
 
 const route = useRoute();
@@ -300,7 +319,7 @@ const canCancel = computed(() => !isTerminal(run.value.status) && cancelState.va
             <td class="mono">{{ s.node }}</td>
             <td><span class="pill" :class="stepTone(s.status)"><i class="dot" />{{ stepLabel(s.status) }}</span></td>
             <td class="num mono">
-              <span v-if="s.status === 'running'" class="hint">进行中…</span>
+              <span v-if="s.status === 'running'">{{ formatDuration(liveElapsed(s)) }}</span>
               <span v-else>{{ s.ms ? formatDuration(s.ms) : "—" }}</span>
             </td>
             <td class="num mono">{{ s.tokens || "—" }}</td>

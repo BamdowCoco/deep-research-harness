@@ -802,6 +802,9 @@ async def _start_step(session: AsyncSession, run: Run, node: str) -> RunStep:
     step = RunStep(run_id=run.id, seq=seq, node=node, status="running", output=None)
     session.add(step)
     run.used_steps = seq
+    # 记下这一刻的累计 token：_finish_step 用它反推「本步自己用了多少」，
+    # 这样不调模型的节点（检索、校验）也能显示出真实消耗，而不是永远 0。
+    run._tokens_at_step_start = run.used_tokens
     await session.commit()
     await session.refresh(step)
     return step
@@ -814,10 +817,33 @@ async def _finish_step(
     output: dict[str, Any] | None = None,
     latency_ms: int | None = None,
     status: str = "ok",
+    run: Run | None = None,
 ) -> None:
-    """把 running 步骤收尾成终态。"""
+    """把 running 步骤收尾成终态。
+
+    :param session: 数据库会话。
+    :param step: 步骤行。
+    :param output: 写进 ``output`` 的结构化结果。
+    :param latency_ms: 耗时；不传时按 ``created_at`` 到现在补算。
+    :param status: 终态。
+    :param run: 当前运行；传入时把「本步期间消耗的 token」补齐到 ``step.tokens``，
+        保证每个节点都有 token 用量，而不是只有调模型的节点有。
+    """
     step.status = status
     step.output = output
+    if latency_ms is None and step.created_at:
+        step.latency_ms = max(
+            0, int((datetime.now() - step.created_at).total_seconds() * 1000)
+        )
+    else:
+        step.latency_ms = latency_ms
+    if run is not None:
+        started = getattr(run, "_tokens_at_step_start", None)
+        if started is not None:
+            consumed = run.used_tokens - started
+            # 不覆盖 _bill 已经写过的值（那是一次真实调用的用量）
+            if not step.tokens:
+                step.tokens = max(0, consumed)
     step.latency_ms = latency_ms
     await session.commit()
 
@@ -826,14 +852,23 @@ async def _mark_interrupted(session: AsyncSession, run_id: str) -> None:
     """把上次崩溃遗留的 ``running`` 步骤标成 ``interrupted``。
 
     不标的话，续跑时界面会一直显示一条永远不动的「运行中」。
-    """
-    from sqlalchemy import update
 
-    await session.execute(
-        update(RunStep)
-        .where(RunStep.run_id == run_id, RunStep.status == "running")
-        .values(status="interrupted")
-    )
+    同时补上耗时：中断的节点也该告诉用户「它跑了多久才断」，只把状态改掉、
+    耗时留空，界面上那一行就是「interrupted / —」，看不出是跑了 3 秒还是 3 分钟。
+
+    :param session: 数据库会话。
+    :param run_id: 运行主键。
+    """
+    now = datetime.now()
+    rows = (
+        await session.execute(
+            select(RunStep).where(RunStep.run_id == run_id, RunStep.status == "running")
+        )
+    ).scalars().all()
+    for step in rows:
+        step.status = "interrupted"
+        if step.latency_ms is None and step.created_at:
+            step.latency_ms = max(0, int((now - step.created_at).total_seconds() * 1000))
     await session.commit()
 
 
@@ -873,6 +908,7 @@ async def _stage_planner(
             "run_cost_cents": cost_cents,
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
+            run=run,
     )
     return questions, queries, title
 
@@ -1256,6 +1292,7 @@ async def _stage_search(
             },
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
+            run=run,
     )
 
 
@@ -1281,6 +1318,7 @@ async def _stage_evidence(
         step,
         output={"evidence": evidence_count, **supplement},
         latency_ms=int((time.perf_counter() - t0) * 1000),
+            run=run,
     )
 
 
@@ -1313,6 +1351,7 @@ async def _stage_writer(
             "run_cost_cents": run_cost,
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
+            run=run,
     )
 
 
@@ -1331,6 +1370,7 @@ async def _stage_verifier(session: AsyncSession, run: Run) -> None:
         step,
         output={"verified_ratio": verified_ratio, "failures": failures},
         latency_ms=int((time.perf_counter() - t0) * 1000),
+            run=run,
     )
 
 
@@ -1450,6 +1490,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
                                 node="approval",
                                 status="waiting",
                                 latency_ms=int((time.perf_counter() - t0) * 1000),
+            run=run,
                                 output={"code": code},
                             )
                         )
@@ -1465,6 +1506,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
                             node="sandbox",
                             status="ok",
                             latency_ms=int((time.perf_counter() - t0) * 1000),
+            run=run,
                             output=out.get("result"),
                         )
                     )

@@ -53,15 +53,27 @@ def test_acronym_anchor_blocks_unrelated_english_page() -> None:
     )
 
 
-def test_chinese_page_with_only_one_acronym_is_dropped() -> None:
-    # 只出现「RAG」一个缩写就放行，会把网关部署帖、应用商店页全拉进来；
-    # 英文查询对中文页面要求命中一半英文内容词。
+def test_official_pricing_page_survives_without_acronym_in_title() -> None:
+    # 官方定价页标题里没有单独出现的「API」，早前「锚点必中」会把它丢掉——
+    # 而它正是最该进来源的那类页面。
     assert (
         reject_reason(
-            "https://zhuanlan.zhihu.com/p/675509396",
-            "必收藏！一篇吃透RAG到底是什么？",
-            "RAG（检索增强生成）入门",
-            "RAG long context architecture comparison",
+            "https://platform.claude.com/docs/zh-CN/about-claude/pricing",
+            "Pricing - Claude",
+            "Anthropic Claude 的 API 定价与缓存计费说明",
+            "Anthropic Claude API 定价 缓存 定价页",
+        )
+        is None
+    )
+
+
+def test_page_with_no_anchor_and_low_coverage_is_dropped() -> None:
+    assert (
+        reject_reason(
+            "https://blog.example.com/random",
+            "生活随笔：周末去哪玩",
+            "记录一些与工作无关的日常",
+            "Qdrant Milvus 索引架构 官方文档",
         )
         == "off_topic"
     )

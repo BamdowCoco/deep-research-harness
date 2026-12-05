@@ -180,20 +180,15 @@ def _verdict(text: str, query: str) -> str | None:
     :return: 拒绝原因；可接受时返回 ``None``。
     """
     anchors = _acronyms(query)
-    if anchors:
-        if not any(anchor in text.lower() for anchor in anchors):
-            return "off_topic"
-        # 锚点命中、两边语言不同：中文资料保留英文实体是常态，但只命中一个缩写
-        # 不算数——那正是「OpenAI」把应用商店页、网关部署帖拉进来的原因。
-        # 要求英文内容词命中一半，才认它真在讲这件事。
-        if not _same_script(query, text):
-            latin_query = latin_terms(query)
-            if latin_query and len(latin_terms(text) & latin_query) / len(latin_query) < 0.5:
-                return "off_topic"
-            return None
-    if coverage(text, query) < 0.3:
-        return "off_topic"
-    return None
+    # 锚点命中是好信号，但不能当成必要条件：官方定价页
+    # platform.claude.com/docs/.../pricing 里并没有单独出现「API」，
+    # 早前要求锚点必中，把这类页面全丢了——而它们正是最该进来源的。
+    # 现在的规则是：锚点命中或词覆盖达标，满足其一即可。
+    if anchors and any(anchor in text.lower() for anchor in anchors):
+        return None
+    if coverage(text, query) >= 0.3:
+        return None
+    return "off_topic"
 
 
 def reject_reason(url: str, title: str, snippet: str, query: str) -> str | None:
