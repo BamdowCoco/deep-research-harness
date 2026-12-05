@@ -12,6 +12,7 @@ onMounted(async () => {
   try {
     const s = await getSettings();
     canRun.value = s.can_run;
+    searchProvider.value = s.search_provider || "mock";
   } catch {
     canRun.value = true;
   }
@@ -19,7 +20,20 @@ onMounted(async () => {
 const topic = ref("");
 const budget = ref("标准");
 const sandbox = ref(true);
-const provider = ref("searxng");
+// 检索源只在「设置」里配置；这里只展示当前值。
+// 原来的下拉列的是 searxng/mock，既与设置冲突，又从未提交给后端（createRun 不带该字段），
+// 属于纯装饰控件，已删除。
+const searchProvider = ref("mock");
+const PROVIDER_LABEL: Record<string, string> = {
+  deepseek: "DeepSeek 官方搜索",
+  tavily: "Tavily",
+  bing: "Bing（直连）",
+  searxng: "SearXNG（自建）",
+  mock: "Mock（离线）",
+};
+const searchProviderLabel = computed(
+  () => PROVIDER_LABEL[searchProvider.value] || searchProvider.value,
+);
 const maxSteps = ref(24);
 const submitted = ref(false);
 
@@ -112,10 +126,12 @@ async function submit() {
 
       <div class="field">
         <label>检索来源</label>
-        <select v-model="provider">
-          <option value="searxng">SearXNG（自建，推荐）</option>
-          <option value="mock">Mock（离线调试）</option>
-        </select>
+        <!-- 这里原本是个下拉，且只列了 searxng/mock，既与「设置」里的配置冲突，
+             又从来没被提交给后端（createRun 不带这个字段）——纯装饰。改为只读展示。 -->
+        <div class="kv" style="align-items: baseline">
+          <span class="mono">{{ searchProviderLabel }}</span>
+          <router-link to="/settings" class="hint">去设置里修改</router-link>
+        </div>
       </div>
 
       <div class="field">
