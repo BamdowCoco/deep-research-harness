@@ -128,9 +128,10 @@ async function submit() {
         <label>检索来源</label>
         <!-- 这里原本是个下拉，且只列了 searxng/mock，既与「设置」里的配置冲突，
              又从来没被提交给后端（createRun 不带这个字段）——纯装饰。改为只读展示。 -->
-        <div class="kv" style="align-items: baseline">
-          <span class="mono">{{ searchProviderLabel }}</span>
-          <router-link to="/settings" class="hint">去设置里修改</router-link>
+        <!-- 只读展示当前检索源：用与 select 同高的容器，名称不换行、右侧给入口 -->
+        <div class="provider-line">
+          <span class="provider-name">{{ searchProviderLabel }}</span>
+          <router-link to="/settings" class="provider-edit">去设置里修改</router-link>
         </div>
       </div>
 
@@ -162,3 +163,38 @@ async function submit() {
     </aside>
   </div>
 </template>
+<style scoped>
+/* 只读的检索源展示：和 select 同高（35px），名称单行不断开，右侧放修改入口。
+   之前借用 .kv + .mono，两列栅格只给 92px，中文名字被挤成两行。 */
+.provider-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 35px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafbfd;
+}
+.provider-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.provider-edit {
+  font-size: 12.5px;
+  color: var(--indigo);
+  text-decoration: none;
+  white-space: nowrap;
+  /* 点击区至少 24px 高：纯文字链在触屏上很难点中 */
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 2px;
+}
+.provider-edit:hover { text-decoration: underline; }
+</style>
