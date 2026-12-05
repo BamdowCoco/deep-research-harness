@@ -331,7 +331,7 @@ const canCancel = computed(
               <span v-if="s.status === 'running'">{{ Math.floor(liveElapsed(s) / 1000) }}s</span>
               <span v-else>{{ s.ms ? formatDuration(s.ms) : "—" }}</span>
             </td>
-            <td class="small">{{ s.summary }}</td>
+            <td class="small">{{ s.status === "running" ? "-" : s.summary }}</td>
           </tr>
         </tbody>
       </table>
