@@ -53,6 +53,8 @@ def _serialize(run: Run) -> dict[str, Any]:
         "max_steps": run.budget_max_steps,
         "allow_code": run.allow_code,
         "tokens": run.used_tokens,
+        "prompt_tokens": run.used_prompt_tokens,
+        "completion_tokens": run.used_completion_tokens,
         "max_tokens": run.budget_max_tokens,
         "cost_cents": run.used_cost_cents,
         "max_cost_cents": run.budget_max_cost_cents,

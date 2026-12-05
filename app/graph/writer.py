@@ -25,6 +25,7 @@ from typing import Any
 import httpx
 
 from app.core.logging import get_logger
+from app.graph.budget import LlmUsage, estimate_tokens, usage_from_payload
 
 logger = get_logger(__name__)
 
@@ -47,7 +48,9 @@ PROMPT = """你是资深研究助理，请根据给定资料写一份中文研�
 - 每条事实性结论后紧跟引用编号，形如 [1]；编号只能取给定资料的编号。
 - 关键结论用 **加粗**，每节最多一处；表格单元格不超过 20 字。
 - 禁止用「现有资料不足以回答」作为小节的全部内容：已知什么先写清楚，缺什么再写在「数据缺口」。
-- 只用给定资料，不得编造数字或来源。
+- 只用给定资料，不得编造数字或来源；
+- **不要评论检索过程或资料质量**：不写「检索 lost 命中的是词典条目」「资料未覆盖」这类元评论，
+  也不要罗列你排除了哪些页面；只写结论与依据。
 - 全文 700–1100 字，不要输出代码块。
 
 研究课题：{topic}
@@ -145,7 +148,7 @@ async def llm_write_report(
     evidences: list[dict[str, Any]],
     llm: tuple[str, str, str],
     timeout: float = 90.0,
-) -> tuple[str, list[int]] | None:
+) -> tuple[str, list[int], LlmUsage] | None:
     """让模型写报告。
 
     :param topic: 研究课题。
@@ -153,7 +156,7 @@ async def llm_write_report(
     :param evidences: 带编号的证据，需含 ``n/quote/title/url``。
     :param llm: ``(base_url, api_key, model)``。
     :param timeout: 请求超时（秒），写作比拆题慢，给得多一些。
-    :return: ``(markdown, 用到的编号, token 用量)``；失败返回 ``None`` 由调用方兜底。
+    :return: ``(markdown, 用到的编号, 用量)``；失败返回 ``None`` 由调用方兜底。
         写作是整个流程里最贵的一次调用，token 必须回传，否则预算与成本会严重低估。
     """
     if not evidences:
@@ -183,12 +186,10 @@ async def llm_write_report(
             response.raise_for_status()
             payload = response.json()
         content = payload["choices"][0]["message"]["content"]
-        usage = payload.get("usage") or {}
-        tokens = int(usage.get("total_tokens") or 0)
-        if not tokens:
-            from app.graph.budget import estimate_tokens
-
-            tokens = estimate_tokens(prompt, content)
+        usage = usage_from_payload(payload)
+        if usage.total == 0:
+            estimate = estimate_tokens(prompt, content)
+            usage = LlmUsage(prompt=estimate * 3 // 4, completion=estimate // 4)
     except Exception as exc:  # noqa: BLE001 - 任何失败都回退规则版
         logger.warning("writer.llm_failed", extra={"error": str(exc)})
         return None
@@ -199,7 +200,7 @@ async def llm_write_report(
         return None
 
     used = [n for n in parse_used_citations(markdown) if 1 <= n <= len(evidences)]
-    return markdown, used, tokens
+    return markdown, used, usage
 
 
 def build_prompt_preview(topic: str, questions: list[str], evidences: list[dict[str, Any]]) -> str:

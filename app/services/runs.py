@@ -18,7 +18,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.logging import get_logger
 from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
-from app.graph.budget import BudgetExceeded, RunCancelled, tokens_to_cents
+from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, llm_cost_cents
 from app.graph.budget import check as check_budget
 from app.graph.planner import plan_questions
 from app.tools.fetch import fetch_texts
@@ -237,7 +237,9 @@ async def _extract_for_question(
 
     added = 0
     for source in sources:
-        for quote, score in extract_quotes(source.text or "", question, limit=2):
+        for quote, score in extract_quotes(
+            source.text or "", question, limit=2, min_score=0.08
+        ):
             key = dedup_key(quote)
             if key in seen:
                 continue
@@ -462,13 +464,13 @@ async def _write_report(
 
     markdown = ""
     citations: list[dict[str, Any]] = []
-    writer_tokens = 0
+    writer_usage = LlmUsage()
     if llm is not None and evidences:
         written = await llm_write_report(
             topic=run.topic, questions=kept_questions, evidences=evidences, llm=llm
         )
         if written is not None:
-            markdown, used, writer_tokens = written
+            markdown, used, writer_usage = written
             # 只保留正文真正引用到的证据；重排成 1..k，正文里的编号同步改
             valid = {item["n"] for item in evidences if item["n"] in used}
             if valid:
@@ -513,7 +515,7 @@ async def _write_report(
     await session.refresh(report)
 
     texts = {source.id: (source.text or "") for _, source in rows}
-    return report, citations, texts, writer_tokens
+    return report, citations, texts, writer_usage
 
 
 async def _verify_report(
@@ -535,6 +537,20 @@ async def _verify_report(
     report.verified_ratio = ratio
     await session.commit()
     return ratio, len(failures)
+
+
+def _refresh_cost(run: Run) -> int:
+    """按累计的输入/输出 token 重算费用。
+
+    每次模型调用各自取整会把尾差累加成偏差；统一从累计数重算，分数只与总量有关。
+
+    :param run: 当前运行（就地更新 ``used_cost_cents``）。
+    :return: 新的费用（分）。
+    """
+    run.used_cost_cents = llm_cost_cents(
+        run.used_prompt_tokens, run.used_completion_tokens
+    )
+    return run.used_cost_cents
 
 
 async def _next_seq(session: AsyncSession, run_id: str) -> int:
@@ -726,14 +742,15 @@ async def _stage_planner(
     await check_budget(session, run)
     step = await _start_step(session, run, "planner")
     t0 = time.perf_counter()
-    plan, tokens = await plan_questions(run.topic, llm)
+    plan, usage = await plan_questions(run.topic, llm)
     questions = [item["question"] for item in plan]
     # 一条问题可能对应多条检索词（对比类问题按对象各搜一次），这里展平
     queries = [query for item in plan for query in item["queries"]]
-    cost_cents = tokens_to_cents(tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens)
-    run.used_tokens += tokens
-    run.used_cost_cents += cost_cents
-    step.tokens = tokens
+    run.used_tokens += usage.total
+    run.used_prompt_tokens += usage.prompt
+    run.used_completion_tokens += usage.completion
+    cost_cents = _refresh_cost(run)
+    step.tokens = usage.total
     step.cost_cents = cost_cents
     await _finish_step(
         session,
@@ -741,7 +758,9 @@ async def _stage_planner(
         output={
             "questions": questions,
             "queries": queries,
-            "tokens": tokens,
+            "tokens": usage.total,
+            "prompt_tokens": usage.prompt,
+            "completion_tokens": usage.completion,
             "cost_cents": cost_cents,
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
@@ -923,17 +942,17 @@ async def _stage_search(
             topic=run.topic, questions=queries, candidates=candidates, llm=llm
         )
         if ranked is not None:
-            kept_numbers, tokens = ranked
+            kept_numbers, usage = ranked
             kept_hits = [
                 pending[number - 1] for number in kept_numbers if number - 1 < len(pending)
             ]
             if len(kept_hits) >= 2:
                 pending = kept_hits
-                rerank_stats.update({"kept": len(pending), "tokens": tokens})
-                run.used_tokens += tokens
-                run.used_cost_cents += tokens_to_cents(
-                    tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens
-                )
+                rerank_stats.update({"kept": len(pending), "tokens": usage.total})
+                run.used_tokens += usage.total
+                run.used_prompt_tokens += usage.prompt
+                run.used_completion_tokens += usage.completion
+                _refresh_cost(run)
 
     for hit in pending:
         body = fetched.get(hit.url) or ""
@@ -994,15 +1013,20 @@ async def _stage_writer(
     await check_budget(session, run)
     step = await _start_step(session, run, "writer")
     t0 = time.perf_counter()
-    _report, citations, _texts, writer_tokens = await _write_report(session, run, questions, llm)
-    run.used_tokens += writer_tokens
-    run.used_cost_cents += tokens_to_cents(
-        writer_tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens
-    )
+    _report, citations, _texts, writer_usage = await _write_report(session, run, questions, llm)
+    run.used_tokens += writer_usage.total
+    run.used_prompt_tokens += writer_usage.prompt
+    run.used_completion_tokens += writer_usage.completion
+    _refresh_cost(run)
     await _finish_step(
         session,
         step,
-        output={"citations": len(citations), "tokens": writer_tokens},
+        output={
+            "citations": len(citations),
+            "tokens": writer_usage.total,
+            "prompt_tokens": writer_usage.prompt,
+            "completion_tokens": writer_usage.completion,
+        },
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
 

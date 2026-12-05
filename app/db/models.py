@@ -57,6 +57,9 @@ class Run(Base):
     budget_max_cost_cents: Mapped[int] = mapped_column(Integer, default=500)
     used_steps: Mapped[int] = mapped_column(Integer, default=0)
     used_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    #: 输入/输出分开记账：DeepSeek 两者单价差 4 倍，混在一起算费用会失真。
+    used_prompt_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    used_completion_tokens: Mapped[int] = mapped_column(Integer, default=0)
     used_cost_cents: Mapped[int] = mapped_column(Integer, default=0)
 
     worker_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)

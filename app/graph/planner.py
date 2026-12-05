@@ -16,7 +16,7 @@ import httpx
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.graph.budget import estimate_tokens
+from app.graph.budget import LlmUsage, estimate_tokens, usage_from_payload
 
 logger = get_logger(__name__)
 
@@ -29,6 +29,8 @@ PROMPT = """把研究课题拆成 3–5 个可检索的子问题，只输出 JSO
   宁可问「两者在托管定价上的差异」这种一定有资料的问题；
 - question 之间不重叠，覆盖对象、维度、时间范围；
 - query 必须是 2–8 个词的关键词组合，不要整句、不要问号，专有名词保留；
+- query 要带领域限定，避免单词歧义（写 `long context retrieval LLM`，不要只写 `long`；
+  写 `lost update database`，不要只写 `lost`）；单词查询一律不接受；
 - **对比类问题必须为每个对象各写一条检索词**，再加一条对比词；否则搜索引擎会偏向其中一个对象。
   例：question=「Qdrant 与 Milvus 的最低硬件配置差异」→
   queries=["qdrant minimum hardware requirements", "milvus minimum hardware requirements",
@@ -57,17 +59,17 @@ def rule_plan(topic: str) -> list[str]:
 
 async def llm_plan(
     topic: str, llm: tuple[str, str, str] | None = None
-) -> tuple[list[dict[str, str]] | None, int]:
+) -> tuple[list[dict[str, str]] | None, LlmUsage]:
     """让模型拆题。
 
     :param topic: 研究课题。
     :param llm: ``(base_url, api_key, model)``；``None`` 表示这次运行不调模型
         （调试模式或未配置），直接返回 ``(None, 0)`` 由调用方走规则拆题。
-    :return: ``([{question, queries}], token 用量)``；网络失败或 JSON 非法返回 ``(None, 0)``。
+    :return: ``([{question, queries}], 用量)``；网络失败或 JSON 非法返回 ``(None, LlmUsage())``。
     """
     settings = get_settings()
     if llm is None:
-        return None, 0
+        return None, LlmUsage()
     base_url, api_key, model = llm
     try:
         async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
@@ -90,12 +92,15 @@ async def llm_plan(
         data: dict[str, Any] = json.loads(content)
         items = _normalize_plan(data.get("questions") or [])
         if not items:
-            return None, 0
-        tokens = int((payload.get("usage") or {}).get("total_tokens") or 0)
-        return items[:5], tokens or estimate_tokens(PROMPT, topic, content)
+            return None, LlmUsage()
+        usage = usage_from_payload(payload)
+        if usage.total == 0:
+            estimate = estimate_tokens(PROMPT, topic, content)
+            usage = LlmUsage(prompt=estimate * 2 // 3, completion=estimate // 3)
+        return items[:5], usage
     except Exception as exc:  # noqa: BLE001 - 任何异常都回退规则
         logger.warning("planner.llm_failed", extra={"error": str(exc)})
-        return None, 0
+        return None, LlmUsage()
 
 
 def _normalize_plan(raw: list[Any]) -> list[dict[str, str]]:
@@ -134,14 +139,14 @@ def _normalize_plan(raw: list[Any]) -> list[dict[str, str]]:
 
 async def plan_questions(
     topic: str, llm: tuple[str, str, str] | None = None
-) -> tuple[list[dict[str, str]], int]:
+) -> tuple[list[dict[str, str]], LlmUsage]:
     """拆题入口：优先模型，失败回退规则。
 
     :param topic: 研究课题。
     :param llm: ``(base_url, api_key, model)``，为 ``None`` 时走规则拆题。
-    :return: ``([{question, queries}], token 用量)``；规则拆题时 token 为 0，不会返回空列表。
+    :return: ``([{question, queries}], 用量)``；规则拆题时用量为 0，不会返回空列表。
     """
     planned, tokens = await llm_plan(topic, llm)
     if planned:
         return planned, tokens
-    return [{"question": q, "queries": [q]} for q in rule_plan(topic)], 0
+    return [{"question": q, "queries": [q]} for q in rule_plan(topic)], LlmUsage()

@@ -11,6 +11,8 @@ export interface RunDto {
   steps: number;
   max_steps: number;
   tokens: number;
+  prompt_tokens: number;
+  completion_tokens: number;
   max_tokens: number;
   cost_cents: number;
   max_cost_cents: number;
@@ -211,6 +213,8 @@ export function toRunRow(dto: RunDto) {
     steps: dto.steps,
     maxSteps: dto.max_steps,
     tokens: dto.tokens,
+    promptTokens: dto.prompt_tokens,
+    completionTokens: dto.completion_tokens,
     maxTokens: dto.max_tokens,
     costCents: dto.cost_cents,
     maxCostCents: dto.max_cost_cents,

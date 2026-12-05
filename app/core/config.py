@@ -35,8 +35,11 @@ class Settings(BaseSettings):
     budget_max_steps: int = 24
     budget_max_tokens: int = 200_000
     budget_max_cost_cents: int = 500
-    # 每千 token 的价格（分），用于把 token 折算成成本；默认按 ¥2/百万 token 估。
-    llm_cents_per_1k_tokens: float = 0.2
+    # 每千 token 的价格（分）。按 DeepSeek 官方价（deepseek-flash，高峰时段）：
+    # 输入 ¥2/百万 → 0.2 分/千；输出 ¥8/百万 → 0.8 分/千。空闲时段是高峰的一半，
+    # 计费时按北京时间自动折半（见 app/graph/budget.py:is_peak_hour）。
+    llm_input_cents_per_1k: float = 0.2
+    llm_output_cents_per_1k: float = 0.8
 
     sandbox_mode: str = "local"  # local（调试）| docker（隔离）
     sandbox_image: str = "deep-research-sandbox:0.1"

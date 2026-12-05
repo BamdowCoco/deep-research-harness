@@ -60,6 +60,8 @@ function applyDto(dto: any) {
     steps: dto.steps,
     maxSteps: dto.max_steps,
     tokens: dto.tokens,
+    promptTokens: dto.prompt_tokens,
+    completionTokens: dto.completion_tokens,
     maxTokens: dto.max_tokens,
     costCents: dto.cost_cents,
     maxCostCents: dto.max_cost_cents,
@@ -259,8 +261,13 @@ const canCancel = computed(() => !isTerminal(run.value.status) && cancelState.va
         <div class="mono" style="font-size: 18px">{{ run.steps }} / {{ run.maxSteps }}</div>
       </div>
       <div style="flex: 1; min-width: 180px">
-        <div class="hint">token</div>
-        <div class="mono" style="font-size: 18px">{{ (run.tokens / 1000).toFixed(0) }}k / {{ (run.maxTokens / 1000).toFixed(0) }}k</div>
+        <div class="hint">token（输入 / 输出）</div>
+        <div class="mono" style="font-size: 18px">
+          {{ ((run.tokens || 0) / 1000).toFixed(1) }}k
+          <span class="hint" style="font-size: 12px">
+            （{{ run.promptTokens || 0 }} / {{ run.completionTokens || 0 }}）
+          </span>
+        </div>
       </div>
       <div style="flex: 2; min-width: 220px">
         <div class="hint">费用 ¥{{ (run.costCents / 100).toFixed(2) }} / ¥{{ (run.maxCostCents / 100).toFixed(2) }}</div>

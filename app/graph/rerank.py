@@ -22,6 +22,7 @@ from typing import Any
 import httpx
 
 from app.core.logging import get_logger
+from app.graph.budget import LlmUsage, usage_from_payload
 
 logger = get_logger(__name__)
 
@@ -92,7 +93,7 @@ async def rerank_candidates(
     llm: tuple[str, str, str],
     max_keep: int = 8,
     timeout: float = 60.0,
-) -> tuple[list[int], int] | None:
+) -> tuple[list[int], LlmUsage] | None:
     """让模型挑出值得保留的候选来源。
 
     :param topic: 研究课题。
@@ -101,7 +102,7 @@ async def rerank_candidates(
     :param llm: ``(base_url, api_key, model)``。
     :param max_keep: 最多保留几条。
     :param timeout: 请求超时（秒）。
-    :return: ``(保留的 1 基编号, token 用量)``；失败返回 ``None``。
+    :return: ``(保留的 1 基编号, 用量)``；失败返回 ``None``。
     """
     if not candidates:
         return None
@@ -131,8 +132,7 @@ async def rerank_candidates(
             response.raise_for_status()
             payload = response.json()
         content = payload["choices"][0]["message"]["content"]
-        usage = payload.get("usage") or {}
-        tokens = int(usage.get("total_tokens") or 0)
+        usage = usage_from_payload(payload)
     except Exception as exc:  # noqa: BLE001 - 失败就让调用方保留规则结果
         logger.warning("rerank.failed", extra={"error": str(exc)})
         return None
@@ -141,4 +141,4 @@ async def rerank_candidates(
     if not kept:
         logger.info("rerank.kept_nothing", extra={"candidates": len(candidates)})
         return None
-    return kept, tokens
+    return kept, usage

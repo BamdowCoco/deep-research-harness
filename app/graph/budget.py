@@ -27,6 +27,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -59,6 +60,43 @@ class RunCancelled(Exception):
 
 
 @dataclass(frozen=True)
+class LlmUsage:
+    """一次模型调用的 token 用量（输入/输出分开，便于按官方价折算）。"""
+
+    prompt: int = 0
+    completion: int = 0
+
+    @property
+    def total(self) -> int:
+        """总 token 数。"""
+        return self.prompt + self.completion
+
+    def __add__(self, other: LlmUsage) -> LlmUsage:
+        return LlmUsage(self.prompt + other.prompt, self.completion + other.completion)
+
+    def __radd__(self, other: object) -> LlmUsage:
+        # 支持 sum() 的 0 + LlmUsage
+        return self if other == 0 else NotImplemented
+
+    def cost_cents(self, *, peak: bool | None = None) -> int:
+        """按输入/输出分档折算金额（分）。"""
+        return llm_cost_cents(self.prompt, self.completion, peak=peak)
+
+
+def usage_from_payload(payload: dict[str, Any]) -> LlmUsage:
+    """从模型响应的 ``usage`` 字段取用量；缺失时返回零。
+
+    :param payload: 完整的 ``/chat/completions`` 响应体。
+    :return: :class:`LlmUsage`。
+    """
+    usage = payload.get("usage") or {}
+    return LlmUsage(
+        prompt=int(usage.get("prompt_tokens") or 0),
+        completion=int(usage.get("completion_tokens") or 0),
+    )
+
+
+@dataclass(frozen=True)
 class Usage:
     """一次预算判断需要的全部数字，纯数据便于单测。"""
 
@@ -88,6 +126,46 @@ def estimate_tokens(*texts: str) -> int:
         cjk = len(_CJK.findall(text))
         total += cjk + (len(text) - cjk) // 4
     return total
+
+
+#: DeepSeek 的高峰时段（北京时间，周一到周五）：9–12 点、14–18 点，其余为空闲时段。
+_PEAK_HOURS = ((9, 12), (14, 18))
+
+
+def is_peak_hour(moment: datetime | None = None) -> bool:
+    """当前是否处于模型计费的高峰时段。
+
+    :param moment: 参考时间，默认本地时间。
+    :return: 高峰返回 True；周末与节假日按空闲处理（节假日无法判断，按周末规则近似）。
+    """
+    current = moment or datetime.now()
+    if current.weekday() >= 5:
+        return False
+    return any(start <= current.hour < end for start, end in _PEAK_HOURS)
+
+
+def llm_cost_cents(
+    prompt_tokens: int, completion_tokens: int, *, peak: bool | None = None
+) -> int:
+    """按输入/输出分别计价，返回「分」。
+
+    单价来自 DeepSeek 官方价（deepseek-flash）：高峰输入 ¥2/百万、输出 ¥8/百万，
+    空闲时段各减半。向上取整，避免小额调用被算成 0。
+
+    :param prompt_tokens: 输入 token 数。
+    :param completion_tokens: 输出 token 数。
+    :param peak: 是否高峰；``None`` 时按当前北京时间判断。
+    :return: 金额（分）。
+    """
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    factor = 0.5 if not (is_peak_hour() if peak is None else peak) else 1.0
+    cost = (
+        prompt_tokens / 1000 * settings.llm_input_cents_per_1k
+        + completion_tokens / 1000 * settings.llm_output_cents_per_1k
+    ) * factor
+    return math.ceil(cost) if cost > 0 else 0
 
 
 def tokens_to_cents(tokens: int, *, cents_per_1k: float) -> int:
