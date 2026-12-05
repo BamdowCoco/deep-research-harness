@@ -419,8 +419,19 @@ async def _write_report(
         )
     ).all()
 
+    # 先按证据量裁剪问题：一个问不到东西的问题，写进报告只会得到一句「资料不足」，
+    # 读者读到的是废话。证据不足的问题不进正文，只在结尾说明「哪一问没答」。
+    stats: dict[str, tuple[int, float]] = {}
+    for evidence, _source in rows:
+        key = evidence.question or ""
+        count, best = stats.get(key, (0, 0.0))
+        stats[key] = (count + 1, max(best, evidence.relevance))
+    from app.graph.coverage import select_answerable
+
+    kept_questions, dropped_questions = select_answerable(questions, stats)
+
     # 按子问题分组编号：模型看到的是「这一条属于哪一问」，读者也能对得上
-    order = {question: index for index, question in enumerate(questions)}
+    order = {question: index for index, question in enumerate(kept_questions)}
     ordered = sorted(
         rows,
         key=lambda pair: (order.get(pair[0].question or "", len(order)), -pair[0].relevance),
@@ -442,7 +453,7 @@ async def _write_report(
     citations: list[dict[str, Any]] = []
     if llm is not None and evidences:
         written = await llm_write_report(
-            topic=run.topic, questions=questions, evidences=evidences, llm=llm
+            topic=run.topic, questions=kept_questions, evidences=evidences, llm=llm
         )
         if written is not None:
             markdown, used = written
@@ -466,9 +477,16 @@ async def _write_report(
 
     if not markdown:
         markdown, citations = build_report(
-            topic=run.topic, questions=questions, evidences=evidences
+            topic=run.topic, questions=kept_questions or questions, evidences=evidences
         )
-        mapping = {item["n"]: item["n"] for item in citations}
+
+    # 被裁掉的问题要明说：读者需要知道「这份报告没答哪一问」，而不是以为报告只答了这些
+    if dropped_questions and markdown:
+        notes = ["", "## 未覆盖的问题", ""]
+        covered = f"{len(kept_questions)}/{len(questions)}"
+        notes.append(f"本报告覆盖 {covered} 个研究问题。以下问题因公开资料不足，未写入正文：")
+        notes.extend(f"- {question}" for question in dropped_questions)
+        markdown = markdown.rstrip() + "\n" + "\n".join(notes) + "\n"
 
     # 报告产物自带标题：导出的 markdown 与页面共用同一份内容，标题不该只存在于页面外壳
     if not markdown.lstrip().startswith("# "):
