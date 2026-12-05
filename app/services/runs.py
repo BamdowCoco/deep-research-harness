@@ -1529,7 +1529,6 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
                                 node="approval",
                                 status="waiting",
                                 latency_ms=int((time.perf_counter() - t0) * 1000),
-            run=run,
                                 output={"code": code},
                             )
                         )
@@ -1545,7 +1544,6 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
                             node="sandbox",
                             status="ok",
                             latency_ms=int((time.perf_counter() - t0) * 1000),
-            run=run,
                             output=out.get("result"),
                         )
                     )
