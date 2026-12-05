@@ -1119,7 +1119,9 @@ async def _stage_search(
                 return query, hits, counts
             return query, web, counts
 
-    gather_task = asyncio.create_task(
+    # gather() 返回 Future 而不是 coroutine，create_task 不收前者 —— 必须用 ensure_future，
+# 否则整条检索直接抛「a coroutine was expected, got <_GatheringFuture pending>」。
+    gather_task = asyncio.ensure_future(
         asyncio.gather(*(_hits_for(query) for query in queries))
     )
     watch = asyncio.create_task(_cancel_watch(run.id, gather_task))
