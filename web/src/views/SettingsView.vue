@@ -21,6 +21,9 @@ const ready = computed(() => settings.value?.llm_ready ?? false);
 const hasKey = computed(() => Boolean(form.value.api_key) || (settings.value?.has_api_key ?? false));
 const canPull = computed(() => Boolean(form.value.base_url) && hasKey.value);
 const debugMode = computed(() => settings.value?.debug_mode ?? false);
+// 只有「自己单独要 key」的检索源才显示 key 输入框：
+// DeepSeek 搜索复用模型 key，Bing/SearXNG/Mock 不需要 key，重复问只会增加噪音。
+const needsSearchKey = computed(() => settings.value?.search_provider === "tavily");
 
 function applyPreset(id: string) {
   const preset = presets.value.find((p) => p.id === id);
@@ -254,7 +257,7 @@ onMounted(load);
     </div>
 
     <aside class="card pad">
-      <div class="hint" style="letter-spacing: 0.08em">运行方式</div>
+      <div class="section-title">运行方式</div>
 
       <div class="field" style="margin-top: 12px">
         <label class="check">
@@ -262,9 +265,8 @@ onMounted(load);
           <span class="box" />
           <span>临时调试模式（不调用模型）</span>
         </label>
-        <div class="hint" style="margin-top: 6px; line-height: 1.7">
-          打开后拆题走规则版、检索走本地 mock，不用任何 key 就能把流程跑通。
-          它只用于开发和演示，产出的报告不代表接入真实模型后的质量。
+        <div class="hint" style="margin-top: 6px">
+          规则拆题 + 本地 mock 检索，不用 key 也能跑通；产出的报告不代表真实模型质量。
         </div>
       </div>
 
@@ -274,31 +276,28 @@ onMounted(load);
           :value="settings?.search_provider"
           @change="saveSettings({ search_provider: ($event.target as HTMLSelectElement).value }).then((d) => (settings = d))"
         >
-          <option value="mock">Mock（离线）</option>
-          <option value="deepseek">DeepSeek 官方搜索（复用上面的 key）</option>
-          <option value="tavily">Tavily（需 TAVILY_API_KEY）</option>
+          <option value="deepseek">DeepSeek 官方搜索</option>
+          <option value="tavily">Tavily</option>
+          <option value="bing">Bing（直连）</option>
           <option value="searxng">SearXNG（自建）</option>
-          <option value="bing">Bing（直连，无需 key）</option>
+          <option value="mock">Mock（离线）</option>
         </select>
         <div class="hint" style="margin-top: 6px">
-          直连 Bing 只拿得到标题与摘要；DeepSeek 搜索支持 site: 语法并回传正文，
-          推荐优先用它（与上面的模型 key 共用鉴权）。
+          推荐 DeepSeek：复用上面的模型 key，支持 site: 语法并回传正文。
         </div>
-        <label style="margin-top: 12px; display: block">
-          检索服务的 API Key（选 Tavily 等需要单独 key 的源时填；DeepSeek 搜索留空即可）
-        </label>
-        <input
-          :placeholder="settings?.search_api_key_masked || '留空表示沿用上面的模型 key'"
-          @change="saveSettings({ search_api_key: ($event.target as HTMLInputElement).value }).then((d) => (settings = d))"
-        />
-        <div class="hint" style="margin-top: 6px">
-          与模型 key 分开存：换检索服务不会动到模型配置，反之亦然。
-        </div>
+
+        <!-- 只有「自己需要 key」的检索源才显示这一栏；DeepSeek 复用模型 key，不重复问 -->
+        <template v-if="needsSearchKey">
+          <label style="margin-top: 12px">检索服务的 API Key</label>
+          <input
+            :placeholder="settings?.search_api_key_masked || '粘贴该服务的 key'"
+            @change="saveSettings({ search_api_key: ($event.target as HTMLInputElement).value }).then((d) => (settings = d))"
+          />
+        </template>
       </div>
 
-      <div class="hint" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); line-height: 1.75">
-        既没有配好模型、也没打开调试模式时，新建任务会被拒绝并提示回这一页——
-        避免「以为在用模型，其实在跑规则」。
+      <div class="hint" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line)">
+        模型与检索都没配好时，新建任务会被拒绝并提示回这一页。
       </div>
     </aside>
   </div>
