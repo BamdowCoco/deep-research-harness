@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -43,6 +43,7 @@ const route = useRoute();
 const router = useRouter();
 
 const originalTopic = ref("");
+const profileName = ref("");
 const run = ref<any>(mockRuns.find((r) => r.id === route.params.id) || mockRuns[0]);
 const stepList = ref<any[]>(mockSteps as any[]);
 const selected = ref<any>(stepList.value[stepList.value.length - 1]);
@@ -98,6 +99,7 @@ function applyDto(dto: any) {
   // 标题可能被 agent 收窄过；原话存在规划步骤输出里，取出来给页头显示
   const planner = (dto.steps_detail || []).find((s: any) => s.node === "planner");
   originalTopic.value = String(planner?.output?.original_topic || "");
+  profileName.value = String(planner?.output?.profile || "");
   stepList.value = (dto.steps_detail || []).map((s: any) => ({
     seq: s.seq,
     node: s.node,
@@ -237,6 +239,8 @@ const canCancel = computed(
       <div class="sub">
         <span class="mono">{{ run.id }}</span> · 更新 {{ run.updatedAt }} ·
         <span class="pill" :class="statusTone(run.status)"><i class="dot" />{{ statusLabel(run.status) }}</span>
+        <!-- 研究画像：这一轮按哪类课题在拆，排查"拆歪了"时先看它 -->
+        <span v-if="profileName" class="pill">画像 {{ profileName }}</span>
         <span v-if="live" class="pill run live"><i class="dot" />实时</span>
       </div>
     </div>
