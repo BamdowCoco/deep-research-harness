@@ -99,6 +99,9 @@ function applyDto(dto: any) {
     node: s.node,
     status: s.status,
     ms: s.latency_ms || 0,
+    // 必须把真实起点带进本地结构：只改渲染层、不映射这个字段，
+    // liveElapsed 永远拿不到起点，界面就一直是 0s
+    started_at: s.started_at || null,
     tokens: s.tokens || 0,
     costCents: s.cost_cents || 0,
     summary: summarize(s.output),
@@ -331,7 +334,10 @@ const canCancel = computed(
               <span v-if="s.status === 'running'">{{ Math.floor(liveElapsed(s) / 1000) }}s</span>
               <span v-else>{{ s.ms ? formatDuration(s.ms) : "—" }}</span>
             </td>
-            <td class="small">{{ s.status === "running" ? "-" : s.summary }}</td>
+            <td class="small">
+              <span v-if="s.status === 'running'" class="dash-live">-</span>
+              <span v-else>{{ s.summary }}</span>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -355,3 +361,15 @@ const canCancel = computed(
     </aside>
   </div>
 </template>
+
+<style scoped>
+/* 运行中的行：摘要先显示「-」，加一点视觉重量，别让它看起来像空单元格 */
+.dash-live {
+  display: inline-block;
+  min-width: 18px;
+  text-align: center;
+  font-weight: 700;
+  color: #8b93a5;
+  letter-spacing: .06em;
+}
+</style>

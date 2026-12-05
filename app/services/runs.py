@@ -507,6 +507,7 @@ async def _write_report(
     """
     from app.graph.report import build_report
     from app.graph.writer import (
+        balance_bold,
         llm_write_report,
         prune_unbacked_conclusion,
         renumber_citations,
@@ -594,6 +595,8 @@ async def _write_report(
     markdown = strip_citation_column(markdown)
     # 结论里提到、正文却没展开的型号，整句删掉——无出处的推荐比少一句更糟
     markdown = prune_unbacked_conclusion(markdown)
+    # 删句可能把粗体的一半删掉，落单的 ** 会字面显示出来
+    markdown = balance_bold(markdown)
 
     # 被裁掉的问题要明说：读者需要知道「这份报告没答哪一问」，而不是以为报告只答了这些。
     # 措辞按「研究限制」写，不写「本报告覆盖 x/y」——那是流水线的统计，

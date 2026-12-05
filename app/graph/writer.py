@@ -155,6 +155,25 @@ def prune_unbacked_conclusion(markdown: str) -> str:
     return markdown[:start] + "\n" + new_conclusion + "\n" + markdown[end:]
 
 
+def balance_bold(markdown: str) -> str:
+    """把落单的 ``**`` 抹掉，避免出现「** 这一判断…」这种裸露标记。
+
+    为什么会有落单：结论段删句时可能删掉粗体的开头，后半句就只剩一个 ``**``；
+    渲染出来是字面的星号，读者看到的是格式错误而不是重点。
+
+    :param markdown: 报告正文。
+    :return: 每行 ``**`` 个数为偶数（落单的那个被删掉）的正文。
+    """
+    out: list[str] = []
+    for line in markdown.split("\n"):
+        if line.count("**") % 2 == 1:
+            # 删掉最后一处孤立的 **，保留其余成对的粗体
+            index = line.rfind("**")
+            line = line[:index] + line[index + 2 :]
+        out.append(line)
+    return "\n".join(out)
+
+
 def strip_citation_column(markdown: str) -> str:
     """把表格里的「依据 / 出处 / 来源 / 引用」列整列删掉。
 
