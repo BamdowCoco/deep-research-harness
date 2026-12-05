@@ -169,17 +169,30 @@ onMounted(reload);
 
     <div>
       <div class="card">
-        <table>
+        <table class="records">
+          <colgroup>
+            <col class="col-seq" />
+            <col class="col-node" />
+            <col class="col-status" />
+            <col class="col-time" />
+            <col />
+          </colgroup>
           <thead>
-            <tr><th class="num">#</th><th>节点</th><th>状态</th><th class="num">耗时</th><th>说明（最新在上）</th></tr>
+            <tr>
+              <th class="num">#</th>
+              <th>节点</th>
+              <th class="center">状态</th>
+              <th class="num">耗时</th>
+              <th>说明（最新在上）</th>
+            </tr>
           </thead>
           <tbody>
             <tr v-for="s in records" :key="s.seq">
               <td class="num mono">{{ s.seq }}</td>
-              <td class="mono">{{ s.node }}</td>
-              <td><span class="pill" :class="tone(s.status)"><i class="dot" />{{ label(s.status) }}</span></td>
+              <td class="mono node-cell">{{ s.node }}</td>
+              <td class="center"><span class="pill" :class="tone(s.status)"><i class="dot" />{{ label(s.status) }}</span></td>
               <td class="num mono">{{ s.latency_ms ? s.latency_ms + "ms" : "—" }}</td>
-              <td class="small mono">{{ describe(s) }}</td>
+              <td class="small mono desc-cell">{{ describe(s) }}</td>
             </tr>
             <tr v-if="!records.length">
               <td colspan="5" class="small" style="padding: 18px 14px; color: var(--muted)">
@@ -201,3 +214,19 @@ onMounted(reload);
     </div>
   </div>
 </template>
+<style scoped>
+/* 与运行详情一致：按内容分配列宽，数字右对齐等宽、状态居中，
+   说明列吃掉剩余空间并单行省略（完整内容在左侧详情里看）。 */
+.records { table-layout: fixed; width: 100%; }
+.records .col-seq { width: 40px; }
+.records .col-node { width: 128px; }
+.records .col-status { width: 92px; }
+.records .col-time { width: 84px; }
+.records th.center, .records td.center { text-align: center; }
+.records .node-cell, .records .desc-cell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.records td { vertical-align: middle; }
+</style>
