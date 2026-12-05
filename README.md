@@ -74,7 +74,7 @@ uv run python evals/run_eval.py        # 20 题跑批，结果写 evals/results/
 需要翻旧记录就看 `.prev.log`。
 双击 `scripts/dev.cmd start` 也行——它会自动挑 PowerShell 7 或系统自带的 PowerShell。
 
-配置全在 `.env`（见 `.env.example`）：`database_url`、`search_provider`（`mock` / `searxng`）、
+配置全在 `.env`（见 `.env.example`）：`database_url`、`search_provider`（`mock` / `searxng` / `bing`）、
 `llm_api_key`（不配则拆题走规则版）、`sandbox_mode`（`local` / `docker`）、三个预算上限。
 
 ## 接口

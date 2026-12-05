@@ -29,7 +29,7 @@ class SettingsIn(BaseModel):
     model: str | None = Field(default=None, max_length=128)
     api_key: str | None = Field(default=None, max_length=512)
     debug_mode: bool | None = None
-    search_provider: str | None = Field(default=None, pattern="^(mock|searxng)$")
+    search_provider: str | None = Field(default=None, pattern="^(mock|searxng|bing)$")
 
 
 class TestIn(BaseModel):

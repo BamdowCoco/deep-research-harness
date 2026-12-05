@@ -275,6 +275,7 @@ onMounted(load);
         >
           <option value="mock">Mock（离线）</option>
           <option value="searxng">SearXNG（自建）</option>
+          <option value="bing">Bing（直连，无需容器）</option>
         </select>
         <div class="hint" style="margin-top: 6px">SearXNG 需要先起服务，否则检索会失败。</div>
       </div>

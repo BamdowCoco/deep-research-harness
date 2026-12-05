@@ -19,10 +19,15 @@ search:
 # 每次查询都要白等 10 秒；sogou 与 360search 可正常返回。
 # 换到能直连外网的机器上，把这几条 disabled 改成 false 即可。
 engines:
-  - name: sogou
+  - name: mwmbl
     disabled: false
   - name: 360search
     disabled: false
+  # sogou / quark 在当前 SearXNG 版本会抛 AttributeError（SXNG_Response 无 next_request），先禁用
+  - name: sogou
+    disabled: true
+  - name: quark
+    disabled: true
   - name: duckduckgo
     disabled: true
   - name: google

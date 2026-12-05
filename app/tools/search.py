@@ -92,6 +92,83 @@ class SearxngSearch:
         return hits
 
 
+class BingSearch:
+    """直连 cn.bing.com 的 HTML 结果页。
+
+    为什么需要它：SearXNG 依赖的引擎在部分网络下全部不可达（或被限流），
+    而 Bing 的结果页是本机可达的。解析 HTML 比调 API 脆，但作为兜底够用：
+    一旦结构变了，``search()`` 返回空列表，上层会如实反映「没搜到」。
+
+    :param base_url: 结果页地址，默认 cn.bing.com。
+    """
+
+    _ITEM = re.compile(r'<li class="b_algo".*?(?=<li class="b_algo"|</ol>)', re.S)
+    _LINK = re.compile(r'<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', re.S)
+    _SNIPPET = re.compile(r"<p[^>]*>(.*?)</p>", re.S)
+    _TAG = re.compile(r"<[^>]+>")
+
+    def __init__(self, base_url: str = "https://cn.bing.com/search") -> None:
+        self.base_url = base_url
+
+    async def search(self, query: str, limit: int = 5) -> list[SearchHit]:
+        """抓一页 Bing 结果并解析。
+
+        :param query: 检索词。
+        :param limit: 最多返回条数。
+        :return: 命中列表；解析失败或页面结构变化时返回空列表。
+        """
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+            ),
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        }
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+            response = await client.get(
+                self.base_url,
+                # 一页多取些：不同查询之间要能去重出足够多的来源
+                params={"q": query, "count": 20, "setlang": "zh-CN", "cc": "cn"},
+                headers=headers,
+            )
+            response.raise_for_status()
+            page = response.text
+
+        return self.parse(page, limit=limit)
+
+    @classmethod
+    def parse(cls, page: str, *, limit: int = 5) -> list[SearchHit]:
+        """从结果页 HTML 里解析命中。
+
+        单独抽出来是为了能脱离网络测试：保住结构、换掉联网部分。
+
+        :param page: Bing 结果页 HTML。
+        :param limit: 最多返回条数。
+        :return: 命中列表；结构变化时返回空列表（不抛异常）。
+        """
+        import html as html_module
+
+        hits: list[SearchHit] = []
+        for block in cls._ITEM.findall(page):
+            link = cls._LINK.search(block)
+            if not link:
+                continue
+            url = html_module.unescape(link.group(1))
+            if not url.startswith("http"):
+                continue
+            title = html_module.unescape(cls._TAG.sub("", link.group(2))).strip()
+            snippet_match = cls._SNIPPET.search(block)
+            snippet = (
+                html_module.unescape(cls._TAG.sub("", snippet_match.group(1))).strip()
+                if snippet_match
+                else ""
+            )
+            hits.append(SearchHit(title=title or url, url=url, snippet=snippet))
+            if len(hits) >= limit:
+                break
+        return hits
+
+
 def get_search_provider(provider: str | None = None) -> SearchProvider:
     """按名字选搜索实现：``searxng`` 走 HTTP，其余一律 mock。
 
@@ -103,4 +180,6 @@ def get_search_provider(provider: str | None = None) -> SearchProvider:
     name = (provider or settings.search_provider or "mock").lower()
     if name == "searxng":
         return SearxngSearch(settings.searxng_base_url)
+    if name == "bing":
+        return BingSearch()
     return MockSearch()
