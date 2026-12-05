@@ -76,6 +76,24 @@ async def fetch_one(client: httpx.AsyncClient, url: str) -> str:
         return ""
 
 
+async def fetch_html(url: str, *, timeout: float = _DEFAULT_TIMEOUT) -> str:
+    """抓一个 URL 的**原始 HTML**（用来找子页链接，不做正文抽取）。
+
+    :param url: 目标地址。
+    :param timeout: 单请求超时（秒）。
+    :return: HTML 文本；失败返回空串，不抛异常。
+    """
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.get(url, headers=_HEADERS, follow_redirects=True)
+            if response.status_code >= 400:
+                return ""
+            return response.text
+    except Exception as exc:  # noqa: BLE001 - 拿不到链接就当这页没有子页
+        logger.info("fetch.html_failed", extra={"url": url, "error": str(exc)})
+        return ""
+
+
 async def fetch_texts(
     urls: list[str], *, concurrency: int = 6, timeout: float = _DEFAULT_TIMEOUT
 ) -> dict[str, str]:

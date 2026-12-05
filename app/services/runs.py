@@ -23,7 +23,9 @@ from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, llm_cost_ce
 from app.graph.budget import check as check_budget
 from app.graph.planner import plan_questions
 from app.graph.queries import coverage, page_is_relevant, reject_reason
-from app.tools.fetch import fetch_texts
+from app.tools.benchmarks import curated_hits
+from app.tools.crawl import deep_links
+from app.tools.fetch import fetch_html, fetch_texts
 from app.tools.scholar import is_english_query, search_arxiv, search_github
 from app.tools.search import get_search_provider
 
@@ -878,6 +880,33 @@ def _rank_hits(hits: list[Any]) -> list[Any]:
 #: 实测 8 条并发 3.6s、单条 0.9s，所以瓶颈是「条数 × 单条延迟」；6 是限流风险与速度的折中。
 _SEARCH_CONCURRENCY = 6
 
+#: 深页跟进：最多跟进几个首页、每站最多几条子页。
+_DEEP_SITES = 4
+_DEEP_PER_SITE = 2
+
+
+def _is_shallow(url: str) -> bool:
+    """这条 URL 是不是「站点首页 / 栏目首页」——这类页面通常只有导航与口号。
+
+    :param url: 命中地址。
+    :return: 路径为空或过短时返回 True。
+    """
+    path = urlparse(url).path.strip("/")
+    return len(path) <= 3
+
+
+def _hit_from_url(url: str) -> Any:
+    """把跟出来的深页地址包成统一命中结构（标题先取路径末段）。
+
+    :param url: 子页地址。
+    :return: :class:`app.tools.search.SearchHit`。
+    """
+    from app.tools.search import SearchHit
+
+    slug = urlparse(url).path.strip("/").split("/")[-1].replace("-", " ").replace("_", " ")
+    return SearchHit(title=slug or url, url=url, snippet="")
+
+
 async def _stage_search(
     session: AsyncSession,
     run: Run,
@@ -947,6 +976,16 @@ async def _stage_search(
                 continue
             pending.append((hit, query))
 
+    # 基准类问题额外接上公认评测仓：通用搜索只会给营销页，对比数字长在这些仓库的
+    # README 里。它们是人工挑过的入口，不再过准入（否则会被「覆盖率」误杀）。
+    for query in queries:
+        for hit in curated_hits(query):
+            if hit.url in seen:
+                continue
+            seen.add(hit.url)
+            channels["curated"] = channels.get("curated", 0) + 1
+            pending.append((hit, query))
+
     # 二轮补搜（site: 限定）试过两轮，added 均为 0：正则化的域名发现换不来新页面，
     # 只多两次检索开销，因此撤掉；改进放到排序信号上（_authority_score）。
     site_pass: dict[str, Any] = {"domains": [], "added": 0}
@@ -1010,6 +1049,32 @@ async def _stage_search(
     fetched = await fetch_texts(targets)
     fetched_ok = sum(1 for text in fetched.values() if text)
     phase_ms["fetch"] = int((time.perf_counter() - t0) * 1000) - phase_ms["search"]
+
+    # 深页跟进：搜索结果常落在站点首页，首页只有营销口号；架构、定价、基准都在子页。
+    # 只对「首页且已抓到」的命中做一层跟进入口，每站最多两条，避免把预算花在爬站上。
+    deep_stats: dict[str, int] = {"sites": 0, "followed": 0, "added": 0}
+    shallow = [
+        (hit, query)
+        for hit, query in pending
+        if hit.url in fetched and _authority_score(hit) >= 2
+    ][:_DEEP_SITES]
+    if shallow:
+        deep_stats["sites"] = len(shallow)
+        pages = await asyncio.gather(*(fetch_html(hit.url) for hit, _query in shallow))
+        extra: list[tuple[Any, str]] = []
+        for (hit, query), page in zip(shallow, pages, strict=True):
+            for url in deep_links(hit.url, page, limit=_DEEP_PER_SITE):
+                if url in seen:
+                    continue
+                seen.add(url)
+                deep_stats["followed"] += 1
+                extra.append((_hit_from_url(url), query))
+        if extra:
+            deep_texts = await fetch_texts([hit.url for hit, _query in extra])
+            fetched.update(deep_texts)
+            pending.extend(extra)
+            deep_stats["added"] = sum(1 for hit, _q in extra if deep_texts.get(hit.url))
+            fetched_ok += deep_stats["added"]
 
     # 正文与检索词毫不相干就丢掉：搜索引擎偶尔会返回「汉语国学」「查古诗」这类噪声页，
     # 它们会把证据位挤掉。用二元组重合度做一次粗筛，阈值压得很低，只挡明显无关的。
@@ -1091,6 +1156,7 @@ async def _stage_search(
             "fetched": fetched_ok,
             "fetch_targets": len(targets),
             "site_pass": site_pass,
+            "deep": deep_stats,
             "rerank": rerank_stats,
             # 分阶段耗时：search 慢到底是网络慢、抓取慢，还是重排慢，一眼能看出来
             "phase_ms": {
