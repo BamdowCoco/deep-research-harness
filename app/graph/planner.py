@@ -107,7 +107,10 @@ def rule_plan(topic: str) -> list[str]:
 
 
 async def llm_plan(
-    topic: str, llm: tuple[str, str, str] | None = None
+    topic: str,
+    llm: tuple[str, str, str] | None = None,
+    *,
+    profile_brief: str = "",
 ) -> tuple[list[dict[str, str]] | None, LlmUsage]:
     """让模型拆题。
 
@@ -122,6 +125,10 @@ async def llm_plan(
     base_url, api_key, model = llm
     # 用 replace 而不是 format：提示词里含 JSON 示例的花括号，format 会把它们当占位符
     system_prompt = PROMPT.replace("{today}", datetime.now().strftime("%Y-%m-%d"))
+    # 研究画像：告诉模型「这是哪类课题、该覆盖哪些维度、该找哪类资料」。
+    # 没有这一段，所有课题都会被拆成「官方文档 + 定价 + 参数」。
+    if profile_brief:
+        system_prompt = f"{system_prompt}\n\n【本次课题的研究画像】\n{profile_brief}"
     try:
         async with httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client:
             response = await client.post(
@@ -204,15 +211,20 @@ def _normalize_plan(raw: list[Any]) -> list[dict[str, str]]:
 
 
 async def plan_questions(
-    topic: str, llm: tuple[str, str, str] | None = None
+    topic: str,
+    llm: tuple[str, str, str] | None = None,
+    *,
+    profile_brief: str = "",
 ) -> tuple[list[dict[str, str]], LlmUsage]:
     """拆题入口：优先模型，失败回退规则。
 
     :param topic: 研究课题。
     :param llm: ``(base_url, api_key, model)``，为 ``None`` 时走规则拆题。
+    :param profile_brief: 研究画像说明（见 :mod:`app.graph.profiles`）；
+        传进来就拼进系统提示词，让拆题按这类课题的维度与资料类型走。
     :return: ``([{question, queries}], 用量)``；规则拆题时用量为 0，不会返回空列表。
     """
-    planned, tokens = await llm_plan(topic, llm)
+    planned, tokens = await llm_plan(topic, llm, profile_brief=profile_brief)
     if planned:
         return planned, tokens
     return [{"question": q, "queries": [q]} for q in rule_plan(topic)], LlmUsage()

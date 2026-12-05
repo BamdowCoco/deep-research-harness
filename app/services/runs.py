@@ -23,6 +23,7 @@ from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, check_cance
 from app.graph.budget import check as check_budget
 from app.graph.evidence_judge import judge_sentences
 from app.graph.planner import plan_questions
+from app.graph.profiles import brief, keyword_profile
 from app.graph.queries import (
     coverage,
     is_foreign_page,
@@ -920,7 +921,8 @@ async def _stage_planner(
     await check_budget(session, run)
     step = await _start_step(session, run, "planner")
     t0 = time.perf_counter()
-    plan, usage = await plan_questions(run.topic, llm)
+    profile = keyword_profile(run.topic)
+    plan, usage = await plan_questions(run.topic, llm, profile_brief=brief(profile))
     # 影响/趋势类课题：价格与规格题最多留一条。
     # 提示词已经写明这条规则，但模型反复把「行业影响」拆成「API 定价 + 参数」——
     # 实测 4 个问题里仍有 1 个是价格题。这里用确定性的过滤兜住，
@@ -949,6 +951,7 @@ async def _stage_planner(
             "questions": questions,
             "queries": queries,
             "title": title,
+            "profile": profile.archetype,
             "tokens": usage.total,
             "prompt_tokens": usage.prompt,
             "completion_tokens": usage.completion,

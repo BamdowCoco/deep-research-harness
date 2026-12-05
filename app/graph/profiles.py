@@ -1,0 +1,253 @@
+﻿"""研究画像：先判断「这是哪类课题」，再决定怎么拆、找什么资料、怎么写。
+
+为什么要有这一步
+    之前的流水线只有一个隐含画像——「选型比价」。于是「AI 对互联网行业的影响」
+    被拆成 API 定价题，「中国网络用语盘点」找不到任何盘点类资料。问题不在模型，
+    在于提示词里写死的资料类型与报告形态只覆盖这一族课题。
+
+怎么做
+    - 预设画像按关键词命中（覆盖常见类型），作为示例与兜底；
+    - 画像描述五件事：要覆盖的维度、该找的资料类型、问题问法、报告形态、验收标准；
+    - 下游只读画像：planner 按维度出题、search 按资料类型分配名额、writer 按形态组织。
+
+边界
+    这里只产出「描述」，不直接拼提示词；且 source_types 必须能映射到真实通道
+    （网页 / arxiv / GitHub / 官方文档），否则忽略——防止画像写出搜不到的资料。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+#: 画像可用的资料通道；不在这个集合里的资料类型一律忽略。
+CHANNELS = {
+    "官方文档",
+    "定价页",
+    "论文",
+    "代码仓",
+    "行业报告",
+    "新闻媒体",
+    "社区讨论",
+    "榜单盘点",
+    "学术综述",
+    "博物馆/档案",
+    "法规原文",
+}
+
+
+@dataclass(frozen=True)
+class ResearchProfile:
+    """一类课题的研究画像。"""
+
+    archetype: str
+    #: 必须覆盖的维度（3–6 条），planner 按它出题。
+    dimensions: tuple[str, ...]
+    #: 该找的资料类型，须落在 :data:`CHANNELS` 里。
+    source_types: tuple[str, ...]
+    #: 直接拼进检索词的限定词（如「盘点」「榜单」）。
+    search_qualifiers: tuple[str, ...]
+    #: 问题的问法。
+    question_style: str
+    #: 报告的形态。
+    report_shape: str
+    #: 验收标准：什么样的报告算合格。
+    acceptance: str
+    #: 命中关键词（用于规则分类）。
+    hints: tuple[str, ...] = field(default_factory=tuple)
+
+
+#: 预设画像。命中 hints 时直接采用；未命中时由模型现场生成（见 profile_agent）。
+PRESETS: tuple[ResearchProfile, ...] = (
+    ResearchProfile(
+        archetype="选型比价",
+        dimensions=("对象能力", "成本与计费", "适用边界"),
+        source_types=("官方文档", "定价页", "论文"),
+        search_qualifiers=("official documentation", "pricing", "benchmark"),
+        question_style="问对象之间的可核对比差异，不问同口径实测数字",
+        report_shape="结论给「什么条件下选谁」+ 场景/推荐/依据表",
+        acceptance="每个推荐都有官方出处；不得用同一口径外的数字对比",
+        hints=("对比", "选型", "vs", "哪个好", "取舍", "比较"),
+    ),
+    ResearchProfile(
+        archetype="规范梳理",
+        dimensions=("协议结构", "版本演进", "实现与生态"),
+        source_types=("官方文档", "代码仓", "论文"),
+        search_qualifiers=("specification", "official docs", "version"),
+        question_style="问规范怎么定义、各版本差异在哪",
+        report_shape="结论 + 结构说明 + 版本对照表",
+        acceptance="每条定义能指到规范章节或官方仓库",
+        hints=("协议", "规范", "标准", "工作原理", "是什么"),
+    ),
+    ResearchProfile(
+        archetype="行业影响",
+        dimensions=("应用形态", "商业模式", "就业与劳动", "监管与合规"),
+        source_types=("行业报告", "新闻媒体", "学术综述"),
+        search_qualifiers=("行业报告", "市场数据", "news", "analyst"),
+        question_style="问「因此行业会怎样变化」，不问文档怎么规定",
+        report_shape="结论写变化与传导机制 + 变化/证据/影响表",
+        acceptance="每个维度至少一节；成本与参数词占比 < 20%",
+        hints=("影响", "冲击", "变革", "行业", "格局"),
+    ),
+    ResearchProfile(
+        archetype="趋势预测",
+        dimensions=("现状基线", "驱动因素", "已出现的信号", "不确定性与分歧"),
+        source_types=("行业报告", "新闻媒体", "论文"),
+        search_qualifiers=("趋势", "预测", "forecast", "roadmap"),
+        question_style="问已经发生什么、哪些信号指向下一步",
+        report_shape="结论分开「已发生 / 可能发生 / 不确定」三档",
+        acceptance="预测必须标注依据与置信度；不得把愿望写成趋势",
+        hints=("趋势", "未来", "前景", "展望"),
+    ),
+    ResearchProfile(
+        archetype="政策解读",
+        dimensions=("条文要点", "适用范围与时点", "合规要求", "争议与执行难点"),
+        source_types=("法规原文", "官方文档", "新闻媒体"),
+        search_qualifiers=("法规", "regulations", "official text", "生效"),
+        question_style="问条文怎么规定、对谁生效、何时生效",
+        report_shape="结论 + 条文要点表 + 合规清单",
+        acceptance="关键结论必须引原文条款号；不得用二手解读替代原文",
+        hints=("政策", "法规", "监管", "合规", "法案"),
+    ),
+    ResearchProfile(
+        archetype="评测综述",
+        dimensions=("评测口径", "公开结果", "可复现性", "结论边界"),
+        source_types=("论文", "代码仓", "官方文档"),
+        search_qualifiers=("benchmark", "evaluation", "paper", "results"),
+        question_style="问用什么口径测、结果在哪、能否复现",
+        report_shape="结论 + 口径对照表 + 结果摘录",
+        acceptance="每个数字须标明数据集与配置；跨口径数字不得直接比较",
+        hints=("评测", "基准", "benchmark", "打分", "榜单"),
+    ),
+    ResearchProfile(
+        archetype="盘点清单",
+        dimensions=("覆盖范围", "入选条目与出处", "分类与共性", "时效性"),
+        source_types=("榜单盘点", "新闻媒体", "社区讨论"),
+        search_qualifiers=("盘点", "榜单", "年度", "top"),
+        question_style="问有哪些、各自怎么用、从哪来",
+        report_shape="结论 + 分类清单表 + 每条一个出处",
+        acceptance="每条入选都要有可核对的出处；时间敏感条目必须标年份",
+        hints=("盘点", "排行", "榜单", "十大", "热门"),
+    ),
+    ResearchProfile(
+        archetype="历史演进",
+        dimensions=("时间分期", "关键转折", "地域与群体差异", "遗留影响"),
+        source_types=("学术综述", "博物馆/档案", "新闻媒体"),
+        search_qualifiers=("历史", "演变", "起源", "history", "timeline"),
+        question_style="问何时、为何发生转折，以及它留下了什么",
+        report_shape="结论 + 时间线表 + 分期叙述",
+        acceptance="每个分期要有断代依据；不得把不同地域的事混成一条线",
+        hints=("历史", "演变", "更迭", "起源", "发展史", "进化史", "断代"),
+    ),
+    ResearchProfile(
+        archetype="影响分析",
+        dimensions=("作用机制", "受影响方", "正负效应", "长期后果与争议"),
+        source_types=("论文", "行业报告", "新闻媒体"),
+        search_qualifiers=("影响", "impact", "study", "review"),
+        question_style="问通过什么机制、影响了谁、程度如何",
+        report_shape="结论 + 影响链表 + 正反证据对照",
+        acceptance="正反两面都要有证据；单一来源不得支撑整体结论",
+        hints=("影响", "作用", "利弊", "后果"),
+    ),
+    ResearchProfile(
+        archetype="观念史",
+        dimensions=("问题的提出", "主要观点谱系", "关键分歧", "当代意义"),
+        source_types=("学术综述", "论文", "新闻媒体"),
+        search_qualifiers=("philosophy", "history of ideas", "论争", "debate"),
+        question_style="问不同立场怎么论证、分歧的根源在哪",
+        report_shape="结论 + 观点谱系表 + 争议焦点",
+        acceptance="须呈现至少两种对立立场及其代表文献；不得只写一方",
+        hints=("人与自然", "关系", "观念", "哲学", "伦理", "探讨", "理解", "认识"),
+    ),
+)
+
+
+def classify(topic: str) -> ResearchProfile | None:
+    """按关键词判断课题属于哪类画像。
+
+    :param topic: 研究课题。
+    :return: 命中的预设画像；都不命中返回 ``None``（交给模型现场生成）。
+    """
+    lowered = (topic or "").lower()
+    best: tuple[int, ResearchProfile] | None = None
+    for profile in PRESETS:
+        score = sum(1 for hint in profile.hints if hint.lower() in lowered)
+        if score and (best is None or score > best[0]):
+            best = (score, profile)
+    return best[1] if best else None
+
+
+def brief(profile: ResearchProfile) -> str:
+    """把画像渲染成一段给模型看的中文说明。
+
+    :param profile: 研究画像。
+    :return: 用于拼接进拆题/写作提示词的文本。
+    """
+    dims = "、".join(profile.dimensions)
+    sources = "、".join(profile.source_types)
+    quals = "、".join(profile.search_qualifiers)
+    return (
+        f"课题类型：{profile.archetype}。\n"
+        f"必须覆盖的维度：{dims}。\n"
+        f"该找的资料类型：{sources}（检索词请带这些限定词：{quals}）。\n"
+        f"问题问法：{profile.question_style}。\n"
+        f"报告形态：{profile.report_shape}。\n"
+        f"验收标准：{profile.acceptance}。"
+    )
+
+
+def sanitize(profile: ResearchProfile) -> ResearchProfile:
+    """把画像里不可用的资料类型去掉，避免写出搜不到的要求。
+
+    :param profile: 原始画像。
+    :return: 过滤后的画像；资料类型被清空时补一个「新闻媒体」兜底。
+    """
+    allowed = tuple(item for item in profile.source_types if item in CHANNELS)
+    if not allowed:
+        allowed = ("新闻媒体",)
+    dims = tuple(profile.dimensions[:6])
+    return ResearchProfile(
+        archetype=profile.archetype,
+        dimensions=dims or ("背景", "现状", "影响"),
+        source_types=allowed,
+        search_qualifiers=profile.search_qualifiers[:6],
+        question_style=profile.question_style,
+        report_shape=profile.report_shape,
+        acceptance=profile.acceptance,
+        hints=profile.hints,
+    )
+
+
+def keyword_profile(topic: str) -> ResearchProfile:
+    """不经过模型也能拿到的画像：命中预设就用预设，否则用通用画像。
+
+    :param topic: 研究课题。
+    :return: 画像（保证非空）。
+    """
+    hit = classify(topic)
+    if hit is not None:
+        return sanitize(hit)
+    return sanitize(
+        ResearchProfile(
+            archetype="通用研究",
+            dimensions=("背景与定义", "关键事实", "争议与限制", "结论"),
+            source_types=("新闻媒体", "官方文档", "学术综述"),
+            search_qualifiers=("盘点", "现状", "study"),
+            question_style="问清楚是什么、为什么重要、有哪些公认事实",
+            report_shape="结论 + 分节叙述 + 必要的小表",
+            acceptance="每个结论都要有一手或权威二手出处",
+            hints=(),
+        )
+    )
+
+
+__all__ = [
+    "CHANNELS",
+    "PRESETS",
+    "ResearchProfile",
+    "brief",
+    "classify",
+    "keyword_profile",
+    "sanitize",
+    "re",
+]
