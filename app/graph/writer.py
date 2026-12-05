@@ -48,7 +48,8 @@ PROMPT = """你是资深研究助理，请根据给定资料写一份中文研�
 - 只有「两个及以上对象、在同一组维度上并列对比」时才用表格；单对象罗列属性用列表或句子。
 - 表格里至少要有一列的值**彼此不同**：如果某一列每行都一样（例如四个模型的窗口都写 1M），
   这张表就没有信息量，改写成一句话（「四个模型均为 1M」）。
-- 表格必须保留最后一列「依据」并逐行填引用编号；没有依据的行直接删掉，不要留空。
+- **表格不要放「依据 / 出处 / 来源 / 引用」这类列**：引用编号写在表格前后的句子里，
+  或写在首列的对象名旁边。表格只放事实本身。
 - 一张表最多 5 行；超过说明该拆成两段文字。
 
 写作约束：
@@ -112,6 +113,40 @@ _PLACEHOLDER = re.compile(
     r"资料未说明|未说明|未覆盖|无法判断|暂无法|资料不足|不明确|未知|N/?A|无数据"
 )
 _SEPARATOR = re.compile(r"^\|[\s:|-]+\|$")
+
+
+def strip_citation_column(markdown: str) -> str:
+    """把表格里的「依据 / 出处 / 来源 / 引用」列整列删掉。
+
+    为什么在代码里兜底：提示词要求不放这一列，但模型仍会加回来（这是它训练时见惯的格式）。
+    用户要的是表格只放事实，引用写在表格前后的句子里——那一列除了重复角标没有信息量，
+    还会把表格挤到需要横向滚动。
+
+    :param markdown: 报告正文（Markdown）。
+    :return: 去掉该列后的正文；没有这类列时原样返回。
+    """
+    names = ("依据", "出处", "来源", "引用", "参考")
+    out: list[str] = []
+    lines = markdown.split("\n")
+    drop_index: int | None = None
+
+    for line in lines:
+        stripped = line.strip()
+        if not (stripped.startswith("|") and stripped.endswith("|")):
+            drop_index = None  # 离开表格就重置
+            out.append(line)
+            continue
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if drop_index is None and any(name in cell for cell in cells for name in names):
+            drop_index = next(
+                i for i, cell in enumerate(cells) if any(name in cell for name in names)
+            )
+        if drop_index is not None:
+            cells = cells[:drop_index] + cells[drop_index + 1 :]
+            out.append("| " + " | ".join(cells) + " |")
+        else:
+            out.append(line)
+    return "\n".join(out)
 
 
 def strip_placeholder_rows(markdown: str) -> str:

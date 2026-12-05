@@ -503,7 +503,12 @@ async def _write_report(
     :return: ``(report, citations, source_id -> 原文)``。
     """
     from app.graph.report import build_report
-    from app.graph.writer import llm_write_report, renumber_citations, strip_placeholder_rows
+    from app.graph.writer import (
+        llm_write_report,
+        renumber_citations,
+        strip_citation_column,
+        strip_placeholder_rows,
+    )
 
     # 报告标题用收窄后的题名：读者要的是「这份研究在答什么」，不是复述一句粗糙输入
     topic = title or run.topic
@@ -581,6 +586,8 @@ async def _write_report(
 
     # 表格里的「资料未说明」行：读者要的是数据，不是占位符
     markdown = strip_placeholder_rows(markdown)
+    # 表格里不要「依据/来源」列：引用写在表格前后，列只放事实
+    markdown = strip_citation_column(markdown)
 
     # 被裁掉的问题要明说：读者需要知道「这份报告没答哪一问」，而不是以为报告只答了这些。
     # 措辞按「研究限制」写，不写「本报告覆盖 x/y」——那是流水线的统计，

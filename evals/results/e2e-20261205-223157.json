@@ -1,0 +1,64 @@
+{
+  "generated_at": "2026-12-05T22:31:57",
+  "rows": [
+    {
+      "topic": "近期主流大模型（OpenAI、Anthropic、DeepSeek）的能力与定价档位差异",
+      "run_id": "5c87d4e2-95fd-4f79-98ed-9f05d3dfac35",
+      "status": "completed",
+      "questions": 5,
+      "sources": 28,
+      "domains": [
+        "alb.prod.www.docs.aws.a2z.com",
+        "api-docs.deepseek.com",
+        "arxiv.org",
+        "developer.aliyun.com",
+        "developers.openai.com",
+        "dl.acm.org",
+        "docs.aws.amazon.com",
+        "github.com",
+        "help.openai.com",
+        "learn.microsoft.com",
+        "news.sohu.com",
+        "openai.com",
+        "openrouter.ai",
+        "platform.claude.com",
+        "www.deepseek.com",
+        "www.orcarouter.ai"
+      ],
+      "evidence": 27,
+      "covered_questions": 4,
+      "citations": 14,
+      "verified_ratio": 1.0,
+      "chars": 1906
+    },
+    {
+      "topic": "MCP 协议是什么，它在 Agent 工具调用里解决什么问题",
+      "run_id": "7735cb59-f0e6-4863-a34f-c00c531adac1",
+      "status": "completed",
+      "questions": 5,
+      "sources": 25,
+      "domains": [
+        "bbs.huaweicloud.com",
+        "blog.csdn.net",
+        "cloud.tencent.cn",
+        "developer.aliyun.com",
+        "developers.openai.com",
+        "docs.aws.amazon.com",
+        "github.com",
+        "java.sdk.modelcontextprotocol.io",
+        "mcpdoc.ru",
+        "model-context-protocol.com",
+        "modelcontextprotocol.com.cn",
+        "modelcontextprotocol.io",
+        "php.sdk.modelcontextprotocol.io",
+        "skywork.ai",
+        "zenodo.org"
+      ],
+      "evidence": 20,
+      "covered_questions": 3,
+      "citations": 16,
+      "verified_ratio": 1.0,
+      "chars": 2363
+    }
+  ]
+}
