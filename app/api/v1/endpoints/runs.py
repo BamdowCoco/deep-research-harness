@@ -33,6 +33,7 @@ class CreateRunIn(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1000, le=2_000_000)
     max_cost_cents: int | None = Field(default=None, ge=1, le=100_000)
     allow_code: bool = False
+    auto_title: bool = True
 
 
 def _updated_at(run: Run) -> str | None:
@@ -78,6 +79,7 @@ async def create_run(
         max_tokens=payload.max_tokens,
         max_cost_cents=payload.max_cost_cents,
         allow_code=payload.allow_code,
+        auto_title=payload.auto_title,
     )
     return _serialize(run)
 

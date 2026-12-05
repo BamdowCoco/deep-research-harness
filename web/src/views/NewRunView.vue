@@ -20,6 +20,8 @@ onMounted(async () => {
 const topic = ref("");
 const budget = ref("标准");
 const sandbox = ref(true);
+// 是否让 agent 根据课题内容生成一个更准的标题；关掉就用用户写的原课题
+const autoTitle = ref(true);
 // 检索源只在「设置」里配置；这里只展示当前值。
 // 原来的下拉列的是 searxng/mock，既与设置冲突，又从未提交给后端（createRun 不带该字段），
 // 属于纯装饰控件，已删除。
@@ -50,7 +52,7 @@ async function submit() {
   submitted.value = true;
   submitError.value = "";
   try {
-    const run = await createRun(topic.value.trim(), maxSteps.value, sandbox.value);
+    const run = await createRun(topic.value.trim(), maxSteps.value, sandbox.value, undefined, autoTitle.value);
     router.push(`/runs/${run.id}`);
   } catch (e: any) {
     submitted.value = false;
@@ -142,6 +144,18 @@ async function submit() {
           <span>允许代码执行（统计与计算类任务）</span>
         </label>
         <div class="hint">执行在无网络沙箱里，需要人工确认后才会运行。</div>
+      </div>
+
+      <div class="field">
+        <label class="check">
+          <input v-model="autoTitle" type="checkbox" />
+          <span class="box" />
+          <span>让 agent 生成更合适的标题</span>
+        </label>
+        <div class="hint">
+          开启后，agent 会把上面这句课题收窄成一句更准的题目，用作报告标题与导出文件名；
+          超过 30 字会被硬截断并加省略号。关掉则直接用你写的原话。
+        </div>
       </div>
     </div>
 

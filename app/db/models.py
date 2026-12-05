@@ -55,6 +55,8 @@ class Run(Base):
     status: Mapped[str] = mapped_column(String(24), default=RunStatus.QUEUED, index=True)
 
     allow_code: Mapped[bool] = mapped_column(default=False)
+    #: 是否让模型把课题收窄成一句更准的标题；关闭时直接用用户输入的课题。
+    auto_title: Mapped[bool] = mapped_column(default=True)
     budget_max_steps: Mapped[int] = mapped_column(Integer, default=24)
     budget_max_tokens: Mapped[int] = mapped_column(Integer, default=200_000)
     budget_max_cost_cents: Mapped[int] = mapped_column(Integer, default=500)

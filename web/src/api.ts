@@ -124,6 +124,7 @@ export async function createRun(
   maxSteps?: number,
   allowCode = false,
   maxCostCents?: number,
+  autoTitle = true,
 ): Promise<RunDto> {
   const res = await fetch(`${API}/runs`, {
     method: "POST",
@@ -132,6 +133,7 @@ export async function createRun(
       topic,
       max_steps: maxSteps,
       allow_code: allowCode,
+      auto_title: autoTitle,
       max_cost_cents: maxCostCents,
     }),
   });

@@ -63,6 +63,7 @@ async def create_run(
     max_tokens: int | None = None,
     max_cost_cents: int | None = None,
     allow_code: bool = False,
+    auto_title: bool = True,
 ) -> Run:
     """创建一次运行（排队态），预算取默认值或调用方指定值。
 
@@ -85,6 +86,7 @@ async def create_run(
         topic=topic.strip(),
         status=RunStatus.QUEUED,
         allow_code=allow_code,
+            auto_title=auto_title,
         budget_max_steps=max_steps or settings.budget_max_steps,
         budget_max_tokens=max_tokens or settings.budget_max_tokens,
         budget_max_cost_cents=max_cost_cents or settings.budget_max_cost_cents,
@@ -965,6 +967,12 @@ async def _stage_planner(
     queries = [query for item in plan for query in item["queries"]]
     # 模型把粗糙课题收窄成一句更准的标题，挂在第一条上带出来（见 planner.llm_plan）
     title = str(plan[0].get("title") or "") if plan else ""
+    if not run.auto_title:
+        # 用户关掉了「让 agent 起标题」：直接用他写的课题
+        title = ""
+    elif len(title) > 30:
+        # 硬截断：模型经常无视「≤24 字」，标题过长会撑坏列表与报告页标题
+        title = title[:30] + "…"
     cost_cents = _bill(run, usage + profile_usage, step)
     await _finish_step(
         session,
