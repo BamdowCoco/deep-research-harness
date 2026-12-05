@@ -82,6 +82,34 @@ def repo_query(query: str, limit: int = 4) -> str:
     return " ".join(words[:limit]) or (query or "").strip()
 
 
+async def fetch_markdown(url: str, api_key: str, *, timeout: float = 30.0) -> str:
+    """用 DeepSeek 的 Fetch 接口取单页正文（Markdown）。
+
+    为什么需要：不少官方页面是 JS 渲染，自己的抓取只拿到几百字（实测
+    ``platform.claude.com/pricing`` 只有 340 字），而服务端渲染的 Fetch 能拿全。
+    它只在「自己抓到的正文过短」时兜底，不替代常规抓取。
+
+    :param url: 目标地址。
+    :param api_key: DeepSeek API key。
+    :param timeout: 单请求超时。
+    :return: Markdown 正文；未配置 key 或失败时返回空串。
+    """
+    if not api_key:
+        return ""
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(
+                "https://api.deepseek.com/v1/tools/fetch",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={"url": url},
+            )
+            response.raise_for_status()
+            payload = response.json()
+    except Exception:  # noqa: BLE001 - 兜底失败就用原有结果
+        return ""
+    return str(payload.get("content") or payload.get("markdown") or "")
+
+
 async def search_github(query: str, limit: int = 3) -> list[SearchHit]:
     """查 GitHub 仓库：返回仓库主页（可直接抓 README 正文）。
 

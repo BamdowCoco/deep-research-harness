@@ -191,6 +191,28 @@ def _verdict(text: str, query: str) -> str | None:
     return "off_topic"
 
 
+#: 外语页面的 URL 语言段（/ko/、/id/、/ja/ 等）。中文课题抓回韩文、印尼文页面，
+#: 既占名额又读不出内容——实测 support.claude.com 的 /ko/ 与 /id/ 三条全是外文。
+_FOREIGN_PATH = re.compile(r"/(ko|id|ja|de|fr|es|pt|ru|vi|th|tr|ar)/", re.IGNORECASE)
+#: 标题里的非中文文字：韩文、日文假名、西里尔字母。
+_NON_CJK_SCRIPT = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u0400-\u04ff]")
+
+
+def is_foreign_page(url: str, title: str, topic: str) -> bool:
+    """这条结果是不是「课题语言之外」的页面。
+
+    :param url: 命中链接。
+    :param title: 命中标题。
+    :param topic: 研究课题（用来判断课题语言）。
+    :return: 课题以中文为主、而页面明显是外语时返回 True。
+    """
+    if not _CJK_CHAR.search(topic or ""):
+        return False
+    if _FOREIGN_PATH.search(url or ""):
+        return True
+    return bool(_NON_CJK_SCRIPT.search(title or ""))
+
+
 def reject_reason(url: str, title: str, snippet: str, query: str) -> str | None:
     """判断一条搜索结果能不能进来源池。
 

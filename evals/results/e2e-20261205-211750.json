@@ -1,0 +1,35 @@
+{
+  "generated_at": "2026-12-05T21:17:50",
+  "rows": [
+    {
+      "topic": "近期主流大模型（OpenAI、Anthropic、DeepSeek）的能力与定价档位差异",
+      "run_id": "6ee88faa-fa4f-4b55-99c8-1477a881f0a5",
+      "status": "completed",
+      "questions": 4,
+      "sources": 24,
+      "domains": [
+        "api-docs.deepseek.com",
+        "arxiv.org",
+        "cloud.tencent.com.cn",
+        "developer.aliyun.com",
+        "docs.aws.amazon.com",
+        "github.com",
+        "hai.stanford.edu",
+        "help.aliyun.com",
+        "iqilian.com",
+        "m.belarc.com",
+        "m.toutiao.com",
+        "platform.claude.com",
+        "raw.githubusercontent.com",
+        "support.claude.com",
+        "www.alibabacloud.com",
+        "www.ithome.com"
+      ],
+      "evidence": 29,
+      "covered_questions": 4,
+      "citations": 22,
+      "verified_ratio": 1.0,
+      "chars": 2790
+    }
+  ]
+}

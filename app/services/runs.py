@@ -1,4 +1,4 @@
-﻿"""运行用例：创建、执行、查询。
+"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -23,11 +23,11 @@ from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, llm_cost_ce
 from app.graph.budget import check as check_budget
 from app.graph.evidence_judge import judge_sentences
 from app.graph.planner import plan_questions
-from app.graph.queries import coverage, page_is_relevant, reject_reason
+from app.graph.queries import coverage, is_foreign_page, page_is_relevant, reject_reason
 from app.tools.benchmarks import curated_hits
 from app.tools.crawl import deep_links
 from app.tools.fetch import fetch_html, fetch_texts
-from app.tools.scholar import is_english_query, search_arxiv, search_github
+from app.tools.scholar import fetch_markdown, is_english_query, search_arxiv, search_github
 from app.tools.search import get_search_provider
 
 logger = get_logger(__name__)
@@ -307,7 +307,7 @@ async def _judge_evidence(
         candidates: list[tuple[Source, str, float]] = []
         for source in sources:
             for quote, score in extract_quotes(
-                source.text or "", question, limit=3, min_score=0.10
+                source.text or "", question, limit=_EVIDENCE_PER_SOURCE, min_score=0.10
             ):
                 if dedup_key(quote) not in seen:
                     candidates.append((source, quote, score))
@@ -322,7 +322,7 @@ async def _judge_evidence(
             if step is not None:
                 _bill(run, usage, step)
         # 每题最多留 3 条，够写一段结论，又不至于把上下文塞满
-        for index in keep[:3]:
+        for index in keep[:_EVIDENCE_PER_QUESTION]:
             source, quote, score = candidates[index]
             key = dedup_key(quote)
             if key in seen:
@@ -345,6 +345,14 @@ async def _judge_evidence(
 
 
 #: 某个问题的证据少于这个数，就认为取证不足，值得补搜一次。
+#: 正文短于这个字符数，就用 DeepSeek Fetch 兜底重抓。
+_THIN_PAGE_CHARS = 500
+_MAX_PAGE_CHARS = 4000
+
+#: 证据配额：表格类页面一行就是一条事实（价格、规格各一行），掐到 3 条会把
+#: 同一个价格表的前三行（模型名、版本、输出长度）留下、把真正要的价格行截掉。
+_EVIDENCE_PER_SOURCE = 6
+_EVIDENCE_PER_QUESTION = 8
 _GAP_THRESHOLD = 2
 #: 每次运行最多补几个问题：再多就变成「无限重搜」，预算和时长都失控。
 _GAP_MAX_QUESTIONS = 3
@@ -1083,6 +1091,9 @@ async def _stage_search(
                 dropped["low_quality"] = dropped.get("low_quality", 0) + 1
                 continue
             # 准入：查词页、与检索词几乎无交集的页面在抓正文前就挡掉
+            if is_foreign_page(hit.url, hit.title, run.topic):
+                dropped["foreign"] = dropped.get("foreign", 0) + 1
+                continue
             reason = reject_reason(hit.url, hit.title, hit.snippet, query)
             if reason:
                 dropped[reason] = dropped.get(reason, 0) + 1
@@ -1169,6 +1180,17 @@ async def _stage_search(
             if len(targets) >= _FETCH_LIMIT:
                 break
     fetched.update(await fetch_texts(targets))
+
+    # 正文过短的用 DeepSeek Fetch 兜底：JS 渲染页自己只抓得到几百字
+    # （实测 platform.claude.com/pricing 仅 340 字），服务端渲染能拿全。
+    thin = [url for url in targets if len(fetched.get(url) or "") < _THIN_PAGE_CHARS]
+    if thin and row.llm_api_key and not row.debug_mode:
+        deep = await asyncio.gather(
+            *(fetch_markdown(url, row.llm_api_key) for url in thin[:4])
+        )
+        for url, text in zip(thin[:4], deep, strict=False):
+            if len(text) > len(fetched.get(url) or ""):
+                fetched[url] = text[:_MAX_PAGE_CHARS]
     fetched_ok = sum(1 for text in fetched.values() if text)
     phase_ms["fetch"] = int((time.perf_counter() - t0) * 1000) - phase_ms["search"]
 
