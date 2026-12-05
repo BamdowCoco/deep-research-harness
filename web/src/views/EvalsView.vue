@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { getEvalLatest, type EvalSuite, type EvalSummary, type SandboxStats } from "../api";
+import { formatDuration } from "../format";
 
 const suite = ref<EvalSuite | null>(null);
 const summary = ref<EvalSummary | null>(null);
@@ -39,8 +40,8 @@ const cards = computed(() => {
     },
     {
       label: "P95 耗时",
-      value: `${s.latency_p95_ms}ms`,
-      note: `P50 ${s.latency_p50_ms}ms`,
+      value: formatDuration(s.latency_p95_ms),
+      note: `P50 ${formatDuration(s.latency_p50_ms)}`,
     },
     {
       label: "引用数均值",
@@ -142,7 +143,7 @@ const generatedAt = computed(() => {
               </td>
               <td class="num mono">{{ row.citations }}</td>
               <td class="num mono">{{ Math.round(row.verified_ratio * 100) }}%</td>
-              <td class="num mono">{{ row.elapsed_ms }}ms</td>
+              <td class="num mono">{{ formatDuration(row.elapsed_ms) }}</td>
             </tr>
           </tbody>
         </table>

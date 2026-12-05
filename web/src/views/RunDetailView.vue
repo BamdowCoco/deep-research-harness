@@ -15,6 +15,7 @@ import {
   stepTone,
   type ApprovalDto,
 } from "../api";
+import { formatDuration } from "../format";
 import { runs as mockRuns, steps as mockSteps } from "../data";
 
 const route = useRoute();
@@ -300,7 +301,7 @@ const canCancel = computed(() => !isTerminal(run.value.status) && cancelState.va
             <td><span class="pill" :class="stepTone(s.status)"><i class="dot" />{{ stepLabel(s.status) }}</span></td>
             <td class="num mono">
               <span v-if="s.status === 'running'" class="hint">进行中…</span>
-              <span v-else>{{ s.ms ? s.ms + "ms" : "—" }}</span>
+              <span v-else>{{ s.ms ? formatDuration(s.ms) : "—" }}</span>
             </td>
             <td class="num mono">{{ s.tokens || "—" }}</td>
             <td class="small">{{ s.summary }}</td>
@@ -312,7 +313,7 @@ const canCancel = computed(() => !isTerminal(run.value.status) && cancelState.va
     <aside class="card pad detail-pane">
       <div class="hint" style="letter-spacing: 0.08em">步骤详情 / 日志</div>
       <div style="font-weight: 600; margin: 6px 0 2px">{{ selected.node }}</div>
-      <div class="hint mono">seq {{ selected.seq }} · {{ selected.ms }}ms · {{ selected.costCents }} 分</div>
+      <div class="hint mono">seq {{ selected.seq }} · {{ formatDuration(selected.ms) }} · {{ selected.costCents }} 分</div>
 
       <div style="margin-top: 14px" class="hint">输入</div>
       <pre class="code">{{ selected.input || "（无）" }}</pre>

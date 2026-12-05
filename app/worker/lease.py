@@ -18,26 +18,42 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Run, RunStatus
 
 
-async def recover_stale(session: AsyncSession, *, now: datetime | None = None) -> int:
-    """把租约过期的 ``running`` 运行放回队列。
+async def recover_stale(
+    session: AsyncSession, *, now: datetime | None = None, orphan_grace_seconds: int = 120
+) -> int:
+    """把租约过期、或压根没有租约的 ``running`` 运行放回队列。
+
+    两类都要收：
+    - **租约过期**：worker 崩在半路，``locked_until`` 到点没人续；
+    - **没有租约**（``locked_until IS NULL``）：外部脚本把运行置成 running 却没写租约，
+      或进程在「置状态」与「写租约」之间被杀。只认过期条件的话这类运行会永远停在
+      ``running``，界面上看就是「卡住」。给它一个宽限期，避免和刚认领还没写租约的
+      worker 抢。
 
     :param session: 数据库会话。
     :param now: 参考时间，默认当前本地时间。
+    :param orphan_grace_seconds: 无租约运行至少停了多久才回收。
     :return: 回收条数。
     """
     current = now or datetime.now()
+    orphan_before = current - timedelta(seconds=orphan_grace_seconds)
     stmt = (
         update(Run)
         .where(
             Run.status == RunStatus.RUNNING,
-            Run.locked_until.is_not(None),
-            Run.locked_until < current,
+            or_(
+                and_(Run.locked_until.is_not(None), Run.locked_until < current),
+                and_(
+                    Run.locked_until.is_(None),
+                    func.coalesce(Run.started_at, Run.created_at) < orphan_before,
+                ),
+            ),
         )
         .values(status=RunStatus.QUEUED, worker_id=None, locked_until=None)
     )
