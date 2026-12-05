@@ -67,10 +67,25 @@ async def search_arxiv(query: str, limit: int = 3) -> list[SearchHit]:
     return hits
 
 
+def repo_query(query: str, limit: int = 4) -> str:
+    """把长检索词截成适合 GitHub 搜索的核心词。
+
+    为什么必须截：GitHub 的仓库搜索是「全词匹配倾向」的，一句话式查询
+    （``Qdrant Milvus benchmark QPS latency recall comparison``）常常一条都召不回，
+    而 ``vector database benchmark`` 能召回多个。这里只保留前几个内容词。
+
+    :param query: 原始英文检索词。
+    :param limit: 保留多少个词。
+    :return: 截短后的检索词。
+    """
+    words = [word for word in re.findall(r"[A-Za-z0-9+#.-]+", query or "") if len(word) > 1]
+    return " ".join(words[:limit]) or (query or "").strip()
+
+
 async def search_github(query: str, limit: int = 3) -> list[SearchHit]:
     """查 GitHub 仓库：返回仓库主页（可直接抓 README 正文）。
 
-    :param query: 英文检索词。
+    :param query: 英文检索词（内部会先截成核心词，见 :func:`repo_query`）。
     :param limit: 最多返回条数。
     :return: 统一命中结构；接口异常时返回空列表。
     """
@@ -78,7 +93,7 @@ async def search_github(query: str, limit: int = 3) -> list[SearchHit]:
         async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
             response = await client.get(
                 "https://api.github.com/search/repositories",
-                params={"q": query, "per_page": limit, "sort": "stars"},
+                params={"q": repo_query(query), "per_page": limit, "sort": "stars"},
                 headers={"Accept": "application/vnd.github+json"},
             )
             response.raise_for_status()

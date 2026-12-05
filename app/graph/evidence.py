@@ -20,15 +20,47 @@ _SENTENCE_SPLIT = re.compile(r"[。！？!?；;\n]+")
 #: 带数字的句子优先：成本、规格、配额这类问题，答案几乎都长在数字上。
 _HAS_NUMBER = re.compile(r"\d")
 _NUMBER_BONUS = 0.15
+_CJK_CHAR = re.compile(r"[\u4e00-\u9fff]")
+_LATIN_CHAR = re.compile(r"[A-Za-z]")
+#: 代码/表格残片：符号密集、或整行以标记开头，都不是可引用的人话。
+_CODE_MARKS = re.compile(r"[=<>{}()\[\]|`$]")
+_LINE_MARKER = re.compile(r"^[\s\-*+#>|•·\d.]")
+
+
+def _is_prose(sentence: str) -> bool:
+    """这一行是不是「能引用给人看的人话」。
+
+    为什么需要：网页正文里混着导航、代码块、markdown 表格的残片（``let client = …``、
+    ``- P99 ?``、``4.``）。它们字数够、又因为共享几个字而拿到不低的重合分，
+    结果是证据里全是碎片，写出来的报告自然没有内容。
+
+    :param sentence: 候选句。
+    :return: 像正常句子返回 True。
+    """
+    text = sentence.strip()
+    if not text:
+        return False
+    if _LINE_MARKER.match(text) and not _CJK_CHAR.search(text[:3]):
+        return False
+    if len(_CODE_MARKS.findall(text)) >= 3:
+        return False
+    cjk = len(_CJK_CHAR.findall(text))
+    latin = len(_LATIN_CHAR.findall(text))
+    # 中文至少 10 个汉字（约一个完整短句），英文至少 5 个词，否则多半是标签或残片
+    return cjk >= 10 or (cjk == 0 and latin >= 25)
 
 
 def split_sentences(text: str) -> list[str]:
-    """按中文标点切句，过滤过短片段。
+    """按中文标点切句，只留像人话、且足够长的片段。
 
     :param text: 来源正文或摘要。
-    :return: 长度 ≥ 8 的句子列表。
+    :return: 可引用的句子列表。
     """
-    return [s.strip() for s in _SENTENCE_SPLIT.split(text or "") if len(s.strip()) >= 8]
+    return [
+        chunk.strip()
+        for chunk in _SENTENCE_SPLIT.split(text or "")
+        if len(chunk.strip()) >= 8 and _is_prose(chunk)
+    ]
 
 
 def score_sentence(sentence: str, query: str) -> float:

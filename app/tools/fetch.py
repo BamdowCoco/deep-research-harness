@@ -33,7 +33,9 @@ _HEADERS = {
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
 }
 _MAX_CHARS = 4000
-_DEFAULT_TIMEOUT = 8.0
+#: 单请求超时。抓不到正文就退回摘要，所以宁可早点放弃：8 秒的设定会让慢站点
+#: 把整个检索段拖长近一倍，而这类站点即使抓回来常常也只有反爬页。
+_DEFAULT_TIMEOUT = 5.0
 
 
 def _extract(html: str) -> str:

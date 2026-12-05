@@ -10,6 +10,7 @@ import asyncio
 import time
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlparse
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +22,7 @@ from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
 from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, llm_cost_cents
 from app.graph.budget import check as check_budget
 from app.graph.planner import plan_questions
-from app.graph.queries import page_is_relevant, reject_reason
+from app.graph.queries import coverage, page_is_relevant, reject_reason
 from app.tools.fetch import fetch_texts
 from app.tools.scholar import is_english_query, search_arxiv, search_github
 from app.tools.search import get_search_provider
@@ -240,7 +241,7 @@ async def _extract_for_question(
     added = 0
     for source in sources:
         for quote, score in extract_quotes(
-            source.text or "", question, limit=2, min_score=0.08
+            source.text or "", question, limit=2, min_score=0.12
         ):
             key = dedup_key(quote)
             if key in seen:
@@ -509,11 +510,12 @@ async def _write_report(
     # 表格里的「资料未说明」行：读者要的是数据，不是占位符
     markdown = strip_placeholder_rows(markdown)
 
-    # 被裁掉的问题要明说：读者需要知道「这份报告没答哪一问」，而不是以为报告只答了这些
+    # 被裁掉的问题要明说：读者需要知道「这份报告没答哪一问」，而不是以为报告只答了这些。
+    # 措辞按「研究限制」写，不写「本报告覆盖 x/y」——那是流水线的统计，
+    # 读者要的是「这部分没查到可靠资料」，别把内部指标混进正文。
     if dropped_questions and markdown:
         notes = ["", "## 未覆盖的问题", ""]
-        covered = f"{len(kept_questions)}/{len(questions)}"
-        notes.append(f"本报告覆盖 {covered} 个研究问题。以下问题因公开资料不足，未写入正文：")
+        notes.append("以下问题没有找到足以支撑结论的公开资料，因此不写入正文：")
         notes.extend(f"- {question}" for question in dropped_questions)
         markdown = markdown.rstrip() + "\n" + "\n".join(notes) + "\n"
 
@@ -836,10 +838,20 @@ def _authority_score(hit: Any) -> int:
     只看 URL 与标题里的通用词，不绑定任何厂商：换到 C++、物理、化学课题时，
     ``cppreference.com``、``arxiv.org``、``nature.com`` 同样会被抬上来，
     而 CSDN、知乎专栏这类转载页拿不到分。
+
+    首页降权：搜索结果里大量是站点首页（``milvus.io/``、``qdrant.tech/``），
+    它们只有营销口号；真正能回答架构、定价、基准问题的是深页（``/docs/…``、
+    ``/pricing``）。同为一手站点时，深页应当排在首页前面。
     """
-    text = f"{getattr(hit, 'url', '')} {getattr(hit, 'title', '')}".lower()
+    url = getattr(hit, "url", "") or ""
+    text = f"{url} {getattr(hit, 'title', '')}".lower()
     score = sum(1 for hint in _AUTHORITY_HINTS if hint in text)
-    score += sum(2 for tld in _AUTHORITY_TLDS if tld in _domain_of(getattr(hit, "url", "")))
+    score += sum(2 for tld in _AUTHORITY_TLDS if tld in _domain_of(url))
+    path = urlparse(url).path.strip("/")
+    if not path:
+        score -= 3
+    elif path.count("/") >= 1 and len(path) > 8:
+        score += 1
     return score
 
 
@@ -865,35 +877,6 @@ def _rank_hits(hits: list[Any]) -> list[Any]:
 #: 检索词并发度：既要把 HTTP 等待叠起来，又不能触发搜索引擎的限流。
 #: 实测 8 条并发 3.6s、单条 0.9s，所以瓶颈是「条数 × 单条延迟」；6 是限流风险与速度的折中。
 _SEARCH_CONCURRENCY = 6
-
-#: 提到这些词，说明要找「可复现的实验 / 基准实现」，GitHub 的仓库比网页更有用。
-_REPO_HINTS = (
-    "benchmark",
-    "benchmarking",
-    "reproducible",
-    "reproduce",
-    "github",
-    "framework",
-    "library",
-    "repo",
-    "test suite",
-    "evaluation harness",
-)
-
-
-def _wants_repo(query: str) -> bool:
-    """这条检索词是否该额外查 GitHub 仓库。
-
-    为什么按词判断而不是全靠模型：拆题已经知道每个问题的方向，这里只做一个
-    便宜的补充路由——凡是要「基准 / 可复现实现」的查询，网页多半只有解读，
-    代码仓里才有可直接核对的做法。
-
-    :param query: 检索词。
-    :return: 命中任一仓库类关键词返回 True。
-    """
-    lowered = query.lower()
-    return any(hint in lowered for hint in _REPO_HINTS)
-
 
 async def _stage_search(
     session: AsyncSession,
@@ -931,13 +914,14 @@ async def _stage_search(
         """取一条检索词的命中，返回 ``(检索词, 命中, 各通道条数)``。"""
         async with gate:
             if not row.debug_mode and is_english_query(query):
+                # 论文与代码仓都查：基准数据、可复现实验、官方实现多半只落在
+                # 这两处，通用搜索给的是营销页与二手解读。两个接口都便宜，不值得
+                # 再猜「这条词会不会有代码仓」——猜错的代价就是一个子问题零证据。
                 hits = await search_arxiv(query, limit=3)
                 counts = {"arxiv": len(hits)}
-                if _wants_repo(query):
-                    extra = await search_github(query, limit=3)
-                    hits = hits + extra
-                    counts["github"] = len(extra)
-                return query, hits, counts
+                repos = await search_github(query, limit=2)
+                counts["github"] = len(repos)
+                return query, hits + repos, counts
             web = await provider.search(query, limit=5)
             return query, web, {"web": len(web)}
 
@@ -994,8 +978,35 @@ async def _stage_search(
             )
         )
 
-    # 只抓前几条的正文：摘要当线索，正文才是证据来源；抓不到的退回摘要
-    targets = [hit.url for hit, _query in pending[:_FETCH_LIMIT]]
+    # 只抓前几条的正文：摘要当线索，正文才是证据来源；抓不到的退回摘要。
+    # 名额分配要同时满足两件事：
+    #   ① 先按「与这条检索词的相关度」排，其次才看像不像一手资料——
+    #      只按一手程度排会让 quickstart 安装页（URL 里带 docs）把所有名额占满，
+    #      真要的架构/基准/定价页反而轮不到；
+    #   ② 按检索词轮转取，保证每个子问题至少有一个名额，而不是全被前几条查询吃掉。
+    ranked_pairs = sorted(
+        pending,
+        key=lambda pair: -(
+            2 * coverage(f"{pair[0].title} {pair[0].snippet}", pair[1])
+            + _authority_score(pair[0])
+        ),
+    )
+    by_query: dict[str, list[Any]] = {}
+    for hit, query in ranked_pairs:
+        by_query.setdefault(query, []).append(hit)
+    targets: list[str] = []
+    picked: set[str] = set()
+    while len(targets) < _FETCH_LIMIT and any(by_query.values()):
+        for queue in list(by_query.values()):
+            if not queue:
+                continue
+            hit = queue.pop(0)
+            if hit.url in picked:
+                continue
+            picked.add(hit.url)
+            targets.append(hit.url)
+            if len(targets) >= _FETCH_LIMIT:
+                break
     fetched = await fetch_texts(targets)
     fetched_ok = sum(1 for text in fetched.values() if text)
     phase_ms["fetch"] = int((time.perf_counter() - t0) * 1000) - phase_ms["search"]

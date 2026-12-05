@@ -1,0 +1,26 @@
+{
+  "generated_at": "2026-12-05T18:46:40",
+  "rows": [
+    {
+      "topic": "Qdrant 与 Milvus 的性能与成本对比",
+      "run_id": "6708c8ce-b531-4133-b20d-a691f7fdf410",
+      "status": "completed",
+      "questions": 4,
+      "sources": 9,
+      "domains": [
+        "blog.csdn.net",
+        "github.com",
+        "milvus.docpage.cn",
+        "milvus.io",
+        "qdrant.org.cn",
+        "qdrant.tech",
+        "www.cnblogs.com"
+      ],
+      "evidence": 11,
+      "covered_questions": 2,
+      "citations": 11,
+      "verified_ratio": 1.0,
+      "chars": 2747
+    }
+  ]
+}
