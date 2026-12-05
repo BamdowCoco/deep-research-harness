@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     # 计费时按北京时间自动折半（见 app/graph/budget.py:is_peak_hour）。
     llm_input_cents_per_1k: float = 0.2
     llm_output_cents_per_1k: float = 0.8
+    #: 命中上下文缓存的输入单价（¥0.5/百万 → 0.05 分/千），约为未命中的 1/4。
+    llm_cache_hit_cents_per_1k: float = 0.05
 
     sandbox_mode: str = "local"  # local（调试）| docker（隔离）
     sandbox_image: str = "deep-research-sandbox:0.1"

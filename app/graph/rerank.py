@@ -140,5 +140,7 @@ async def rerank_candidates(
     kept = parse_keep(content, len(candidates))
     if not kept:
         logger.info("rerank.kept_nothing", extra={"candidates": len(candidates)})
-        return None
+        # 返回空列表而不是 None：调用方据此区分「模型认为一条都不该留」与「模型调用失败」，
+        # 两者的处理与展示都不同，混成 None 会让日志说错话。
+        return [], usage
     return kept, usage

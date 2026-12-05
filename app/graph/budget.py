@@ -61,10 +61,15 @@ class RunCancelled(Exception):
 
 @dataclass(frozen=True)
 class LlmUsage:
-    """一次模型调用的 token 用量（输入/输出分开，便于按官方价折算）。"""
+    """一次模型调用的 token 用量。
+
+    输入/输出/缓存命中分开记：官方对这三类收不同价，混在一起算出来的钱对不上账单。
+    """
 
     prompt: int = 0
     completion: int = 0
+    #: 输入中命中上下文缓存的部分（``prompt_cache_hit_tokens``）。
+    cache_hit: int = 0
 
     @property
     def total(self) -> int:
@@ -72,27 +77,39 @@ class LlmUsage:
         return self.prompt + self.completion
 
     def __add__(self, other: LlmUsage) -> LlmUsage:
-        return LlmUsage(self.prompt + other.prompt, self.completion + other.completion)
+        return LlmUsage(
+            self.prompt + other.prompt,
+            self.completion + other.completion,
+            self.cache_hit + other.cache_hit,
+        )
 
     def __radd__(self, other: object) -> LlmUsage:
         # 支持 sum() 的 0 + LlmUsage
         return self if other == 0 else NotImplemented
 
     def cost_cents(self, *, peak: bool | None = None) -> int:
-        """按输入/输出分档折算金额（分）。"""
-        return llm_cost_cents(self.prompt, self.completion, peak=peak)
+        """按输入/输出/缓存分档折算金额（分）。"""
+        return llm_cost_cents(
+            self.prompt, self.completion, peak=peak, cache_hit_tokens=self.cache_hit
+        )
 
 
 def usage_from_payload(payload: dict[str, Any]) -> LlmUsage:
     """从模型响应的 ``usage`` 字段取用量；缺失时返回零。
 
+    除输入/输出，还读 ``prompt_cache_hit_tokens``：命中缓存的输入单价只有未命中的
+    1/4，不单独记账会系统性多算钱。
+
     :param payload: 完整的 ``/chat/completions`` 响应体。
     :return: :class:`LlmUsage`。
     """
     usage = payload.get("usage") or {}
+    prompt = int(usage.get("prompt_tokens") or 0)
+    cache_hit = int(usage.get("prompt_cache_hit_tokens") or 0)
     return LlmUsage(
-        prompt=int(usage.get("prompt_tokens") or 0),
+        prompt=prompt,
         completion=int(usage.get("completion_tokens") or 0),
+        cache_hit=min(cache_hit, prompt),
     )
 
 
@@ -145,24 +162,35 @@ def is_peak_hour(moment: datetime | None = None) -> bool:
 
 
 def llm_cost_cents(
-    prompt_tokens: int, completion_tokens: int, *, peak: bool | None = None
+    prompt_tokens: int,
+    completion_tokens: int,
+    *,
+    peak: bool | None = None,
+    cache_hit_tokens: int = 0,
 ) -> int:
-    """按输入/输出分别计价，返回「分」。
+    """按输入/输出/缓存命中分别计价，返回「分」。
 
-    单价来自 DeepSeek 官方价（deepseek-flash）：高峰输入 ¥2/百万、输出 ¥8/百万，
-    空闲时段各减半。向上取整，避免小额调用被算成 0。
+    单价来自 DeepSeek 官方价（deepseek-flash）：高峰输入 ¥2/百万、输出 ¥8/百万、
+    命中缓存的输入 ¥0.5/百万；空闲时段一律减半。向上取整，避免小额调用算成 0。
+
+    金额由**响应里的 usage** 驱动，不做「按提示词长度估算」的近似——响应返回多少
+    token 就算多少，这样账单才能和厂商对得上。
 
     :param prompt_tokens: 输入 token 数。
     :param completion_tokens: 输出 token 数。
     :param peak: 是否高峰；``None`` 时按当前北京时间判断。
+    :param cache_hit_tokens: 输入中命中缓存的部分（不传则按未命中计）。
     :return: 金额（分）。
     """
     from app.core.config import get_settings
 
     settings = get_settings()
     factor = 0.5 if not (is_peak_hour() if peak is None else peak) else 1.0
+    hit = max(0, min(cache_hit_tokens, prompt_tokens))
+    miss = prompt_tokens - hit
     cost = (
-        prompt_tokens / 1000 * settings.llm_input_cents_per_1k
+        miss / 1000 * settings.llm_input_cents_per_1k
+        + hit / 1000 * settings.llm_cache_hit_cents_per_1k
         + completion_tokens / 1000 * settings.llm_output_cents_per_1k
     ) * factor
     return math.ceil(cost) if cost > 0 else 0

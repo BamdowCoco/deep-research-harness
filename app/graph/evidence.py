@@ -14,16 +14,12 @@ from __future__ import annotations
 import hashlib
 import re
 
+from app.graph.queries import query_terms
+
 _SENTENCE_SPLIT = re.compile(r"[。！？!?；;\n]+")
 #: 带数字的句子优先：成本、规格、配额这类问题，答案几乎都长在数字上。
 _HAS_NUMBER = re.compile(r"\d")
 _NUMBER_BONUS = 0.15
-
-
-def _bigrams(text: str) -> set[str]:
-    """中文没有空格，用字符二元组做粗粒度相似度。"""
-    clean = re.sub(r"\s+", "", text)
-    return {clean[i : i + 2] for i in range(len(clean) - 1)}
 
 
 def split_sentences(text: str) -> list[str]:
@@ -36,16 +32,20 @@ def split_sentences(text: str) -> list[str]:
 
 
 def score_sentence(sentence: str, query: str) -> float:
-    """计算句子与课题的二元组重合度。
+    """计算句子与课题的重合度：拉丁文按词比，中文按二元组比。
+
+    为什么不能统一用字符二元组：中文没有空格，二元组是合理的近似；但一篇英文长页
+    和任何英文查询都共享大量 ``re`` / ``et`` / ``ti`` 这种片段，结果是词典页也能
+    拿到高分，把真正的技术文档挤下去。按词比较才能反映「说的是不是同一件事」。
 
     :param sentence: 候选句。
     :param query: 课题或子问题。
-    :return: 0–1 的分数；课题太短时返回 0。
+    :return: 0–1 的分数；课题没有可比内容时返回 0。
     """
-    q = _bigrams(query)
+    q = query_terms(query)
     if not q:
         return 0.0
-    return min(1.0, len(_bigrams(sentence) & q) / len(q))
+    return min(1.0, len(query_terms(sentence) & q) / len(q))
 
 
 def extract_quotes(

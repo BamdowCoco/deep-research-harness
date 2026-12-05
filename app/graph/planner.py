@@ -17,11 +17,13 @@ import httpx
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.graph.budget import LlmUsage, estimate_tokens, usage_from_payload
+from app.graph.queries import is_bare_generic
 
 logger = get_logger(__name__)
 
 PROMPT = """把研究课题拆成 3–5 个可检索的子问题，只输出 JSON：
-{"questions": [{"question": "给读者看的完整问题", "queries": ["检索词1", "检索词2"]}]}
+{"questions": [{"question": "给读者看的完整问题",
+  "queries": ["检索词1", "检索词2"], "en": "英文关键词"}]}
 
 要求：
 - 每个问题都必须能由公开资料回答（官方文档、基准测试、定价页、论文、代码仓）；
@@ -31,10 +33,19 @@ PROMPT = """把研究课题拆成 3–5 个可检索的子问题，只输出 JSO
 - query 必须是 2–8 个词的关键词组合，不要整句、不要问号，专有名词保留；
 - query 要带领域限定，避免单词歧义（写 `long context retrieval LLM`，不要只写 `long`；
   写 `lost update database`，不要只写 `lost`）；单词查询一律不接受；
+- **检索词的语言跟课题语言一致**：中文课题写中文检索词（专有名词、缩写保留原文，
+  如 RAG、Qdrant），英文课题写英文。不要把中文课题整体翻成英文去搜——搜索引擎会
+  把中英混杂的词条页、词典页塞进结果，真正的中文资料反而排在后面；
+- **每条 query 还要带一个来源限定词**，指明要找哪类资料：官方文档 / 基准测试 / 定价页 /
+  源码仓 / 论文（英文如 official documentation、benchmark、pricing、github、paper）。
+  只有主题词没有资料类型的查询，搜索引擎会用词典页、营销软文填满结果；
 - **对比类问题必须为每个对象各写一条检索词**，再加一条对比词；否则搜索引擎会偏向其中一个对象。
   例：question=「Qdrant 与 Milvus 的最低硬件配置差异」→
   queries=["qdrant minimum hardware requirements", "milvus minimum hardware requirements",
   "qdrant milvus hardware comparison"]；
+- 每个问题再给一条 **en**：用英文写这个问题的技术关键词（专有名词照抄），
+  用来查论文与代码仓（arxiv / GitHub）。中文课题也必须有 en，它是唯一能拿到
+  论文原文与开源实现的入口；
 - 只输出 JSON，不要解释。"""
 
 
@@ -133,7 +144,17 @@ def _normalize_plan(raw: list[Any]) -> list[dict[str, str]]:
             queries = []
         if not question and not queries:
             continue
-        items.append({"question": question or queries[0], "queries": queries or [question]})
+        # 裸通用词（只有 long / managed 这种）必然招来词典页，留在检索列表里只会浪费名额
+        queries = [item for item in queries if not is_bare_generic(item)]
+        # 英文关键词单独给一条：它路由到 arxiv / GitHub，是论文与代码仓的唯一入口
+        english = " ".join(str(entry.get("en") or entry.get("en_query") or "").split())
+        if english and english not in queries:
+            queries.append(english)
+        if not queries and question:
+            queries = [question]
+        if not queries:
+            continue
+        items.append({"question": question or queries[0], "queries": queries})
     return items
 
 

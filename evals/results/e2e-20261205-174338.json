@@ -1,0 +1,123 @@
+{
+  "generated_at": "2026-12-05T17:43:38",
+  "rows": [
+    {
+      "topic": "Qdrant 与 Milvus 的性能与成本对比",
+      "run_id": "39f54acc-92f1-4322-8553-c8c2e03da53e",
+      "status": "completed",
+      "questions": 5,
+      "sources": 10,
+      "domains": [
+        "arxiv.org",
+        "github.com",
+        "milvus.io",
+        "qdrant.org.cn",
+        "qdrant.tech",
+        "www.cnblogs.com"
+      ],
+      "evidence": 26,
+      "covered_questions": 4,
+      "citations": 13,
+      "verified_ratio": 1.0,
+      "chars": 2137
+    },
+    {
+      "topic": "RAG 与长上下文方案在企业知识库上的取舍",
+      "run_id": "e7edcef5-1aff-4895-a230-e918ad472627",
+      "status": "completed",
+      "questions": 4,
+      "sources": 7,
+      "domains": [
+        "arxiv.org",
+        "datawhalechina.github.io",
+        "www.cnblogs.com",
+        "www.zhihu.com",
+        "zhuanlan.zhihu.com"
+      ],
+      "evidence": 11,
+      "covered_questions": 3,
+      "citations": 6,
+      "verified_ratio": 1.0,
+      "chars": 1862
+    },
+    {
+      "topic": "PostgreSQL 与 MySQL 在写多读少场景下的差异",
+      "run_id": "673b8160-66d8-4512-8d88-570ca8384493",
+      "status": "completed",
+      "questions": 5,
+      "sources": 8,
+      "domains": [
+        "arxiv.org",
+        "developer.aliyun.com",
+        "postgresql.ac.cn",
+        "www.postgresql.org",
+        "www.runoob.com"
+      ],
+      "evidence": 23,
+      "covered_questions": 5,
+      "citations": 10,
+      "verified_ratio": 1.0,
+      "chars": 1770
+    },
+    {
+      "topic": "C++ 内存序与原子操作的最佳实践",
+      "run_id": "0e2b0a89-fabd-4cb0-8a8f-358bfe9c301c",
+      "status": "completed",
+      "questions": 5,
+      "sources": 9,
+      "domains": [
+        "arxiv.org",
+        "learn.microsoft.com",
+        "www.runoob.com",
+        "www.studycpp.cn"
+      ],
+      "evidence": 35,
+      "covered_questions": 5,
+      "citations": 5,
+      "verified_ratio": 1.0,
+      "chars": 2269
+    },
+    {
+      "topic": "LangGraph 与 Temporal 在长流程编排上的差异",
+      "run_id": "072da685-0956-4f36-85ad-d5fefcd5fced",
+      "status": "completed",
+      "questions": 4,
+      "sources": 9,
+      "domains": [
+        "blog.csdn.net",
+        "docs.temporal.org.cn",
+        "langgraph.com.cn",
+        "temporal.io",
+        "temporal.org.cn",
+        "www.langchain.com",
+        "www.runoob.com",
+        "zhuanlan.zhihu.com"
+      ],
+      "evidence": 19,
+      "covered_questions": 4,
+      "citations": 14,
+      "verified_ratio": 1.0,
+      "chars": 2150
+    },
+    {
+      "topic": "向量检索里 HNSW 与 IVF 的召回率与构建成本",
+      "run_id": "7c4fea0a-4daa-47cb-bdf4-79a9740a03b8",
+      "status": "completed",
+      "questions": 4,
+      "sources": 9,
+      "domains": [
+        "arxiv.org",
+        "blog.csdn.net",
+        "cloud.tencent.com",
+        "milvus.io",
+        "www.cnblogs.com",
+        "zhuanlan.zhihu.com"
+      ],
+      "evidence": 23,
+      "covered_questions": 4,
+      "citations": 13,
+      "verified_ratio": 1.0,
+      "chars": 2515
+    }
+  ]
+}

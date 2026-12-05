@@ -1,0 +1,217 @@
+"""检索词规整与来源准入：在抓正文之前把「答不了这个问题的页面」挡掉。
+
+为什么需要
+    搜索引擎会把「词典卡片」插进结果页：只要检索词里出现 ``long`` / ``managed`` /
+    ``retrieval`` 这类英文常用词，剑桥词典、爱词霸、百度百科词条就会占据首屏。
+    这些页面和课题无关，却因为标题里正好有那个词而骗过「是否包含实体词」的粗筛，
+    再被字符二元组打出一个不低的分数，最后挤掉真正的一手资料。
+
+    规则分两层，都不依赖具体厂商：
+    - 检索词层：查询必须是短语，且带一个来源限定词（官方文档 / 基准 / 定价 / 源码 /
+      论文），不允许只写一个通用英文单词；
+    - 结果层：查词类页面、以及「标题与摘要几乎不包含检索词」的页面，直接拒绝。
+
+边界
+    只做准入判定（返回拒绝原因），不发请求、不写库；调用方负责统计各原因的丢弃数。
+"""
+
+from __future__ import annotations
+
+import re
+
+#: 拉丁文内容词：至少 3 个字符，避免 ``a`` / ``of`` 这类词参与比较。
+_LATIN_WORD = re.compile(r"[A-Za-z][A-Za-z0-9+#.]{2,}")
+_CJK_CHAR = re.compile(r"[\u4e00-\u9fff]")
+
+#: 英文虚词：不携带检索意图，参与比较只会稀释覆盖率。
+_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "from", "that", "this", "are", "was",
+        "how", "what", "why", "when", "which", "into", "about", "does", "not",
+        "you", "your", "its", "their", "can", "will", "but", "all", "any",
+        "best", "better", "most", "more", "less", "than", "such", "use",
+    }
+)
+
+#: 来源限定词：命中任意一个，说明这条检索词指向「某类资料」而不是模糊主题。
+SOURCE_QUALIFIERS: tuple[str, ...] = (
+    "official documentation",
+    "official docs",
+    "documentation",
+    "docs",
+    "benchmark",
+    "pricing",
+    "price",
+    "github",
+    "paper",
+    "whitepaper",
+    "spec",
+    "官方文档",
+    "文档",
+    "基准",
+    "性能测试",
+    "定价",
+    "价格",
+    "论文",
+    "源码",
+    "白皮书",
+)
+
+#: 查词类页面的 URL 特征（词典卡片、词条页）。
+_DICT_URL = re.compile(
+    r"(bing\.com/dict|/dict/search|dictionary\.(cambridge|com|cn)|"
+    r"iciba\.com/word|koolearn\.com/dict|zdic\.net|dict\.youdao|hanyuguoxue|"
+    r"dict\.eudic\.net|baike\.baidu\.com/item/[a-z]{2,}(/\d+)?/?$|"
+    r"/word\?w=|/w/[\w-]+/?$)",
+    re.IGNORECASE,
+)
+#: 查词类页面的标题特征。
+_DICT_TITLE = re.compile(
+    r"(是什么意思|的翻译|音标|读音|词典|汉典|英语单词|Cambridge Dictionary|翻译：)",
+    re.IGNORECASE,
+)
+
+
+def latin_terms(text: str) -> set[str]:
+    """取文本里的拉丁文内容词（小写、去虚词）。
+
+    :param text: 检索词或页面文本。
+    :return: 内容词集合。
+    """
+    return {
+        word.lower()
+        for word in _LATIN_WORD.findall(text or "")
+        if word.lower() not in _STOPWORDS
+    }
+
+
+def cjk_grams(text: str) -> set[str]:
+    """取中文二元组；中文没有空格，用相邻两字做近似。
+
+    :param text: 检索词或页面文本。
+    :return: 二元组集合。
+    """
+    clean = "".join(ch for ch in (text or "") if _CJK_CHAR.match(ch))
+    return {clean[i : i + 2] for i in range(len(clean) - 1)}
+
+
+def query_terms(query: str) -> set[str]:
+    """检索词的内容单元：拉丁词 + 中文二元组。
+
+    :param query: 检索词。
+    :return: 内容单元集合；空检索词返回空集合。
+    """
+    return latin_terms(query) | cjk_grams(query)
+
+
+def is_bare_generic(query: str) -> bool:
+    """检索词是否只是「一个通用英文词」——这种查询必然招来词典页。
+
+    :param query: 检索词。
+    :return: 不含中文、且拉丁内容词不超过 1 个时返回 True。
+    """
+    if _CJK_CHAR.search(query or ""):
+        return False
+    return len(latin_terms(query)) <= 1
+
+
+def has_source_qualifier(query: str) -> bool:
+    """检索词是否带了来源限定词（官方文档 / 基准 / 定价 / 源码…）。
+
+    :param query: 检索词。
+    :return: 命中任意限定词返回 True。
+    """
+    lowered = (query or "").lower()
+    return any(word in lowered for word in SOURCE_QUALIFIERS)
+
+
+def coverage(text: str, query: str) -> float:
+    """页面（标题 + 摘要）覆盖了多少检索词。
+
+    两种书写体系**分开算再取高者**：中文课题的检索词往往是「英文实体 + 中文限定词」，
+    混在一个分母里，一篇只提到实体的官方文档覆盖率会被稀释到 0.1 而被误杀。
+
+    :param text: 标题与摘要拼成的文本。
+    :param query: 当初用来搜它的检索词。
+    :return: 0–1；检索词没有内容单元时返回 0。
+    """
+    latin_ref = latin_terms(query)
+    cjk_ref = cjk_grams(query)
+    scores = []
+    if latin_ref:
+        scores.append(len(latin_terms(text) & latin_ref) / len(latin_ref))
+    if cjk_ref:
+        scores.append(len(cjk_grams(text) & cjk_ref) / len(cjk_ref))
+    return max(scores) if scores else 0.0
+
+
+def _acronyms(query: str) -> set[str]:
+    """取检索词里的缩写型实体（RAG / LLM / API / GPT-4 这种）。
+
+    为什么只认缩写：跨语言检索时，中文页面不会出现英文普通词，但产品名与缩写
+    一定原样保留。拿它当锚点，既不会误杀中文资料，又能挡住「C 语言 long int」
+    这种只共享普通英文词、却和课题无关的页面。
+
+    :param query: 检索词。
+    :return: 小写的缩写词集合。
+    """
+    return {
+        word.lower()
+        for word in re.findall(r"[A-Za-z][A-Za-z0-9+-]*", query or "")
+        if (word.upper() == word and len(word) >= 2) or any(ch.isdigit() for ch in word)
+    }
+
+
+def _same_script(left: str, right: str) -> bool:
+    """两段文字是否属于同一书写体系（都有中文，或都没有中文）。
+
+    :param left: 检索词。
+    :param right: 页面文本。
+    :return: 同一体系返回 True。
+    """
+    return bool(_CJK_CHAR.search(left or "")) == bool(_CJK_CHAR.search(right or ""))
+
+
+def _verdict(text: str, query: str) -> str | None:
+    """按页面文本判断它与检索词的关系。
+
+    :param text: 标题 + 摘要（或正文）。
+    :param query: 当初用来搜它的检索词。
+    :return: 拒绝原因；可接受时返回 ``None``。
+    """
+    anchors = _acronyms(query)
+    if anchors:
+        if not any(anchor in text.lower() for anchor in anchors):
+            return "off_topic"
+        # 锚点命中、且两边语言不同：中文资料保留英文实体本就是常态，不再要求词覆盖率
+        if not _same_script(query, text):
+            return None
+    if coverage(text, query) < 0.3:
+        return "off_topic"
+    return None
+
+
+def reject_reason(url: str, title: str, snippet: str, query: str) -> str | None:
+    """判断一条搜索结果能不能进来源池。
+
+    只据已拿到的字段判断（不发请求），所以能在抓正文之前把噪声挡掉。
+
+    :param url: 命中链接。
+    :param title: 命中标题。
+    :param snippet: 命中摘要。
+    :param query: 当初用来搜它的检索词。
+    :return: 拒绝原因（``dictionary`` / ``off_topic``）；可接受时返回 ``None``。
+    """
+    if _DICT_URL.search(url or "") or _DICT_TITLE.search(title or ""):
+        return "dictionary"
+    return _verdict(f"{title} {snippet}", query)
+
+
+def page_is_relevant(text: str, query: str) -> bool:
+    """抓到正文后复核：标题 + 正文前段是否仍在讲这件事。
+
+    :param text: 标题 + 正文前若干字。
+    :param query: 当初用来搜它的检索词。
+    :return: 相关返回 True。
+    """
+    return _verdict(text, query) is None

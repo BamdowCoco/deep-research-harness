@@ -6,7 +6,6 @@ W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定�
 
 from __future__ import annotations
 
-import re
 import time
 from datetime import datetime
 from typing import Any
@@ -21,7 +20,9 @@ from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
 from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, llm_cost_cents
 from app.graph.budget import check as check_budget
 from app.graph.planner import plan_questions
+from app.graph.queries import page_is_relevant, reject_reason
 from app.tools.fetch import fetch_texts
+from app.tools.scholar import is_english_query, search_arxiv, search_github
 from app.tools.search import get_search_provider
 
 logger = get_logger(__name__)
@@ -355,7 +356,12 @@ async def _supplement_gaps(
                       extra={"run_id": run.id, "error": str(exc)},
                   )
                   continue
-              fresh = [hit for hit in hits if hit.url not in existing_urls][:3]
+              fresh = [
+                  hit
+                  for hit in hits
+                  if hit.url not in existing_urls
+                  and reject_reason(hit.url, hit.title, hit.snippet, candidate) is None
+              ][:3]
               if fresh:
                   break
 
@@ -364,6 +370,11 @@ async def _supplement_gaps(
               new_sources: list[Source] = []
               for hit in fresh:
                   existing_urls.add(hit.url)
+                  # 抓到正文再核一次：摘要像回事、正文却和检索词无关的页面不要
+                  body = texts.get(hit.url) or ""
+                  if body and not _looks_relevant(f"{hit.title} {body[:800]}", candidate):
+                      stats["rejected"] = int(stats.get("rejected", 0)) + 1
+                      continue
                   source = Source(
                       run_id=run.id,
                       url=hit.url,
@@ -540,17 +551,44 @@ async def _verify_report(
 
 
 def _refresh_cost(run: Run) -> int:
-    """按累计的输入/输出 token 重算费用。
+    """按累计的输入/输出/缓存命中 token 重算费用。
 
     每次模型调用各自取整会把尾差累加成偏差；统一从累计数重算，分数只与总量有关。
+    触发时机是「每拿到一次响应就调一次」，所以界面上看到的是实时增长，而不是跑完
+    才一次性算出来的结果。
 
     :param run: 当前运行（就地更新 ``used_cost_cents``）。
     :return: 新的费用（分）。
     """
     run.used_cost_cents = llm_cost_cents(
-        run.used_prompt_tokens, run.used_completion_tokens
+        run.used_prompt_tokens,
+        run.used_completion_tokens,
+        cache_hit_tokens=run.used_cache_hit_tokens,
     )
     return run.used_cost_cents
+
+
+def _bill(run: Run, usage: LlmUsage, step: RunStep | None = None) -> int:
+    """把一次模型响应的用量记到账上，并把这一笔的金额写到对应步骤。
+
+    记账来源是响应体里的 ``usage``，不是对提示词长度的估算，所以金额能对上厂商账单。
+    运行级金额始终由累计 token 重算（权威值）；步骤级金额是这一笔自己的价格，
+    两者相差的零头来自「各自向上取整」，界面上以运行级为准。
+
+    :param run: 当前运行。
+    :param usage: 这一次响应的用量。
+    :param step: 对应的步骤行；``None`` 表示不落步骤级金额。
+    :return: 累计后的运行金额（分）。
+    """
+    run.used_tokens += usage.total
+    run.used_prompt_tokens += usage.prompt
+    run.used_completion_tokens += usage.completion
+    run.used_cache_hit_tokens += usage.cache_hit
+    cost = _refresh_cost(run)
+    if step is not None:
+        step.tokens = usage.total
+        step.cost_cents = usage.cost_cents()
+    return cost
 
 
 async def _next_seq(session: AsyncSession, run_id: str) -> int:
@@ -746,12 +784,7 @@ async def _stage_planner(
     questions = [item["question"] for item in plan]
     # 一条问题可能对应多条检索词（对比类问题按对象各搜一次），这里展平
     queries = [query for item in plan for query in item["queries"]]
-    run.used_tokens += usage.total
-    run.used_prompt_tokens += usage.prompt
-    run.used_completion_tokens += usage.completion
-    cost_cents = _refresh_cost(run)
-    step.tokens = usage.total
-    step.cost_cents = cost_cents
+    cost_cents = _bill(run, usage, step)
     await _finish_step(
         session,
         step,
@@ -761,7 +794,9 @@ async def _stage_planner(
             "tokens": usage.total,
             "prompt_tokens": usage.prompt,
             "completion_tokens": usage.completion,
-            "cost_cents": cost_cents,
+            "cache_hit_tokens": usage.cache_hit,
+            "cost_cents": step.cost_cents,
+            "run_cost_cents": cost_cents,
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
@@ -807,43 +842,18 @@ def _authority_score(hit: Any) -> int:
     return score
 
 
-_LATIN_TOKEN = re.compile(r"[A-Za-z]{3,}")
-
-
 def _looks_relevant(page_text: str, query: str) -> bool:
-    """页面是否真的和这条检索词有关。
+    """页面正文是否真的在讲这条检索词。
 
-    规则分两种：
-    - 检索词里带英文实体词（qdrant / milvus / postgresql…）时，**页面必须出现其中之一**。
-      这一条挡掉了绝大多数噪声：词典站、国学站不会出现这些词。
-    - 纯中文检索词没有这种硬锚点，退回二元组重合度（阈值 0.05）。
-
-    :param page_text: 标题 + 正文前若干字。
-    :param query: 当初用来搜它的检索词。
-    :return: 相关返回 True。
-    """
-    haystack = page_text.lower()
-    tokens = {token.lower() for token in _LATIN_TOKEN.findall(query)}
-    if tokens:
-        return any(token in haystack for token in tokens)
-    return _text_overlap(page_text, query) >= 0.05
-
-
-def _text_overlap(page_text: str, query: str) -> float:
-    """页面文本与检索词的二元组重合度（交集 / 检索词片段数）。
+    用「检索词内容单元被正文覆盖了多少」来判：拉丁文按词、中文按二元组
+    （见 :mod:`app.graph.queries`）。早先只要求「页面出现任一英文词」，
+    词典页只要标题里有那个词就能过关，这是噪声混进证据的直接原因。
 
     :param page_text: 标题 + 正文前若干字。
     :param query: 当初用来搜它的检索词。
-    :return: 0–1；检索词为空返回 0。
+    :return: 覆盖率达标返回 True。
     """
-    def grams(text: str) -> set[str]:
-        clean = "".join(text.split())
-        return {clean[i : i + 2] for i in range(len(clean) - 1)}
-
-    query_grams = grams(query)
-    if not query_grams:
-        return 0.0
-    return len(grams(page_text) & query_grams) / len(query_grams)
+    return page_is_relevant(page_text, query)
 
 
 def _rank_hits(hits: list[Any]) -> list[Any]:
@@ -877,14 +887,36 @@ async def _stage_search(
     # 先把命中攒起来：正文要挑一部分抓，不能边搜边写库（抓取是并发的）
     pending: list[Any] = []
     hits_total = 0
+    dropped: dict[str, int] = {}
+    channels: dict[str, int] = {}
     for query in queries:
-        hits = await provider.search(query, limit=5)
+        # 通道路由：纯英文检索词去查论文与代码仓，中文检索词交给通用搜索。
+        # 通用搜索在中文课题上只回泛文章，论文原文和开源实现得靠专门接口拿。
+        # 调试模式一律走 mock，不碰外网。
+        if not row.debug_mode and is_english_query(query):
+            hits = await search_arxiv(query, limit=3)
+            channels["arxiv"] = channels.get("arxiv", 0) + len(hits)
+            if any(word in query.lower() for word in ("github", "framework", "library", "repo")):
+                extra = await search_github(query, limit=3)
+                channels["github"] = channels.get("github", 0) + len(extra)
+                hits += extra
+        else:
+            hits = await provider.search(query, limit=5)
+            channels["web"] = channels.get("web", 0) + len(hits)
         hits_total += len(hits)
         # 一手来源排前面，再去重：先到先得，避免二手转载占位
         for hit in _rank_hits(hits):
             if hit.url in seen:
                 continue
             seen.add(hit.url)
+            # 准入：查词页、与检索词几乎无交集的页面在抓正文前就挡掉
+            reason = reject_reason(hit.url, hit.title, hit.snippet, query)
+            if reason:
+                dropped[reason] = dropped.get(reason, 0) + 1
+                logger.info(
+                    "search.reject", extra={"url": hit.url, "query": query, "reason": reason}
+                )
+                continue
             pending.append((hit, query))
 
     # 二轮补搜（site: 限定）试过两轮，added 均为 0：正则化的域名发现换不来新页面，
@@ -946,13 +978,24 @@ async def _stage_search(
             kept_hits = [
                 pending[number - 1] for number in kept_numbers if number - 1 < len(pending)
             ]
+            # 模型也可能「一条都不留」：那是它的判断，不是故障，但要留痕
+            rerank_stats["decision"] = "keep" if len(kept_hits) >= 2 else "keep_nothing"
             if len(kept_hits) >= 2:
                 pending = kept_hits
-                rerank_stats.update({"kept": len(pending), "tokens": usage.total})
-                run.used_tokens += usage.total
-                run.used_prompt_tokens += usage.prompt
-                run.used_completion_tokens += usage.completion
-                _refresh_cost(run)
+                _bill(run, usage, step)
+                rerank_stats.update(
+                    {"kept": len(pending), "tokens": usage.total, "cost_cents": step.cost_cents}
+                )
+            else:
+                # 采纳门槛是「至少留 2 条」，留不足时退回规则结果；条数要如实记成 0
+                rerank_stats["kept"] = 0
+                if usage.total:
+                    _bill(run, usage, step)
+                    rerank_stats.update({"tokens": usage.total, "cost_cents": step.cost_cents})
+        else:
+            # 重排调用失败不报错，但必须留痕：否则界面上看着「重排跑了」，实际没筛任何东西
+            rerank_stats["skipped"] = "model_unavailable_or_invalid_json"
+            logger.warning("rerank.skipped", extra={"run_id": run.id})
 
     for hit in pending:
         body = fetched.get(hit.url) or ""
@@ -973,6 +1016,8 @@ async def _stage_search(
             "questions": len(queries),
             "hits": hits_total,
             "unique": len(seen) - before,
+            "dropped": dropped,
+            "channels": channels,
             "fetched": fetched_ok,
             "fetch_targets": len(targets),
             "site_pass": site_pass,
@@ -1014,10 +1059,7 @@ async def _stage_writer(
     step = await _start_step(session, run, "writer")
     t0 = time.perf_counter()
     _report, citations, _texts, writer_usage = await _write_report(session, run, questions, llm)
-    run.used_tokens += writer_usage.total
-    run.used_prompt_tokens += writer_usage.prompt
-    run.used_completion_tokens += writer_usage.completion
-    _refresh_cost(run)
+    run_cost = _bill(run, writer_usage, step)
     await _finish_step(
         session,
         step,
@@ -1026,6 +1068,9 @@ async def _stage_writer(
             "tokens": writer_usage.total,
             "prompt_tokens": writer_usage.prompt,
             "completion_tokens": writer_usage.completion,
+            "cache_hit_tokens": writer_usage.cache_hit,
+            "cost_cents": step.cost_cents,
+            "run_cost_cents": run_cost,
         },
         latency_ms=int((time.perf_counter() - t0) * 1000),
     )
