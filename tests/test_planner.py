@@ -22,5 +22,5 @@ async def test_plan_questions_without_key_uses_rules() -> None:
 
     # 规则版没有检索词，question 与 query 相同
     assert [item["question"] for item in plan] == rule_plan("向量数据库选型")
-    assert all(item["query"] == item["question"] for item in plan)
+    assert all(item["queries"] == [item["question"]] for item in plan)
     assert tokens == 0  # 规则拆题不调模型，不花钱

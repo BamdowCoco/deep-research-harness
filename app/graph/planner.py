@@ -21,7 +21,7 @@ from app.graph.budget import estimate_tokens
 logger = get_logger(__name__)
 
 PROMPT = """把研究课题拆成 3–5 个可检索的子问题，只输出 JSON：
-{"questions": [{"question": "给读者看的完整问题", "query": "拿去搜索引擎的短关键词"}]}
+{"questions": [{"question": "给读者看的完整问题", "queries": ["检索词1", "检索词2"]}]}
 
 要求：
 - 每个问题都必须能由公开资料回答（官方文档、基准测试、定价页、论文、代码仓）；
@@ -29,8 +29,10 @@ PROMPT = """把研究课题拆成 3–5 个可检索的子问题，只输出 JSO
   宁可问「两者在托管定价上的差异」这种一定有资料的问题；
 - question 之间不重叠，覆盖对象、维度、时间范围；
 - query 必须是 2–8 个词的关键词组合，不要整句、不要问号，专有名词保留；
-  例如 question=「Qdrant 与 Milvus 的最低硬件配置差异」，
-  query=「qdrant milvus minimum hardware requirements」；
+- **对比类问题必须为每个对象各写一条检索词**，再加一条对比词；否则搜索引擎会偏向其中一个对象。
+  例：question=「Qdrant 与 Milvus 的最低硬件配置差异」→
+  queries=["qdrant minimum hardware requirements", "milvus minimum hardware requirements",
+  "qdrant milvus hardware comparison"]；
 - 只输出 JSON，不要解释。"""
 
 
@@ -61,7 +63,7 @@ async def llm_plan(
     :param topic: 研究课题。
     :param llm: ``(base_url, api_key, model)``；``None`` 表示这次运行不调模型
         （调试模式或未配置），直接返回 ``(None, 0)`` 由调用方走规则拆题。
-    :return: ``([{question, query}], token 用量)``；网络失败或 JSON 非法返回 ``(None, 0)``。
+    :return: ``([{question, queries}], token 用量)``；网络失败或 JSON 非法返回 ``(None, 0)``。
     """
     settings = get_settings()
     if llm is None:
@@ -105,20 +107,28 @@ def _normalize_plan(raw: list[Any]) -> list[dict[str, str]]:
     :param raw: 模型返回的 ``questions`` 数组。
     :return: 规整后的列表，可能为空。
     """
-    items: list[dict[str, str]] = []
+    items: list[dict[str, Any]] = []
     for entry in raw:
         if isinstance(entry, str):
             text = entry.strip()
             if text:
-                items.append({"question": text, "query": text})
+                items.append({"question": text, "queries": [text]})
             continue
         if not isinstance(entry, dict):
             continue
         question = str(entry.get("question") or "").strip()
-        query = str(entry.get("query") or "").strip()
-        if not question and not query:
+        raw_queries = entry.get("queries")
+        if raw_queries is None:
+            raw_queries = entry.get("query")
+        if isinstance(raw_queries, str):
+            queries = [raw_queries.strip()]
+        elif isinstance(raw_queries, list):
+            queries = [str(q).strip() for q in raw_queries if str(q).strip()]
+        else:
+            queries = []
+        if not question and not queries:
             continue
-        items.append({"question": question or query, "query": query or question})
+        items.append({"question": question or queries[0], "queries": queries or [question]})
     return items
 
 
@@ -129,9 +139,9 @@ async def plan_questions(
 
     :param topic: 研究课题。
     :param llm: ``(base_url, api_key, model)``，为 ``None`` 时走规则拆题。
-    :return: ``([{question, query}], token 用量)``；规则拆题时 token 为 0，不会返回空列表。
+    :return: ``([{question, queries}], token 用量)``；规则拆题时 token 为 0，不会返回空列表。
     """
     planned, tokens = await llm_plan(topic, llm)
     if planned:
         return planned, tokens
-    return [{"question": q, "query": q} for q in rule_plan(topic)], 0
+    return [{"question": q, "queries": [q]} for q in rule_plan(topic)], 0

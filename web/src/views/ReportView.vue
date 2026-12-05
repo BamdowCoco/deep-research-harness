@@ -297,49 +297,53 @@ const rendered = computed(() => {
 </template>
 
 <style>
-/* 报告卡铺满所在列，两张卡之间不留空隙：宽屏上跟着一起变宽，而不是缩在一边。 */
+/* 方案 B：要点式。层级拉开、正文收紧、列表与高亮承担信息组织。 */
 .report-page { width: 100%; }
 .report { width: 100%; }
 
-/* 方案 C：宽屏把侧栏从 320 加到 400，吸收一部分横向空间，减缓正文行过长。
-   只在报告页生效（三个类压过 .grid.two 的两个类），其他页面维持 320。 */
 @media (min-width: 1600px) {
   .grid.two.report-page { grid-template-columns: minmax(0, 1fr) 400px; }
 }
 
-.report h2 { font-size: 18px; margin: 4px 0 10px; }
-.report h3 { font-size: 14px; margin: 20px 0 8px; }
-.report p, .report li { font-size: 14px; line-height: 1.9; }
-.report ul, .report ol { padding-left: 20px; margin: 8px 0; }
-.report li { margin-bottom: 6px; }
-
-/* 序号用 flex + baseline 固定在首行：标题换行时编号不会掉到第二行去。 */
-.report-page .source-list { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12.5px; }
-.report-page .source-list li {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin-bottom: 8px;
+.report h2 {
+  font-size: 21px; line-height: 1.35; margin: 0 0 6px; letter-spacing: -0.01em;
 }
+.report h2::after {
+  content: ""; display: block; width: 42px; height: 3px;
+  background: var(--indigo); margin-top: 10px; border-radius: 2px;
+}
+.report h3 {
+  font-size: 16px; margin: 26px 0 10px; padding-bottom: 6px;
+  border-bottom: 1px solid var(--line); letter-spacing: 0.01em;
+}
+.report h4 { font-size: 14px; margin: 14px 0 6px; color: #303a4d; }
+.report p, .report li { font-size: 13.5px; line-height: 1.75; }
+.report p { margin: 8px 0; }
+.report ul, .report ol { padding-left: 18px; margin: 6px 0 10px; }
+.report li { margin: 4px 0; }
+.report li::marker { color: var(--indigo); }
+.report table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: 12.5px; }
+.report th, .report td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
+.report th { background: #f2f4fb; font-weight: 600; }
+.report tbody tr:nth-child(even) td { background: #fafbff; }
+/* 重点：荧光笔效果比纯加粗更容易扫到 */
+.report strong, .report b {
+  font-weight: 600;
+  background: linear-gradient(transparent 62%, #ffe9a8 62%);
+  padding: 0 1px;
+}
+
+.report-page .source-list { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12.5px; }
+.report-page .source-list li { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; }
 .report-page .source-list .n { flex: 0 0 auto; color: var(--muted); font: 500 12px var(--mono); }
 .report-page .source-list a { flex: 1; min-width: 0; color: var(--indigo); text-decoration: none; line-height: 1.6; padding: 4px 0; }
 .report-page .source-list a:hover { text-decoration: underline; }
 
-/* 角标是小胶囊，来源是普通链接：两者作用不同，不强行统一。 */
 .report a.cite {
-  text-decoration: none;
-  font: 600 12px var(--mono);
-  color: var(--indigo);
-  background: var(--indigo-soft);
-  border-radius: 4px;
-  padding: 1px 5px;
-  margin-left: 2px;
+  text-decoration: none; font: 600 12px var(--mono); color: var(--indigo);
+  background: var(--indigo-soft); border-radius: 4px; padding: 1px 5px; margin-left: 2px;
 }
 .report a.cite:hover { background: #dfe3ff; }
-.report table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: 13px; }
-.report th, .report td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
-.report th { background: #f7f8fc; font-weight: 600; }
-.report strong, .report b { font-weight: 600; color: var(--ink); }
 .report a.src { color: var(--indigo); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .report a.src:hover { color: var(--ink); }
 </style>

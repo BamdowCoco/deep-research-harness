@@ -713,7 +713,8 @@ async def _stage_planner(
     t0 = time.perf_counter()
     plan, tokens = await plan_questions(run.topic, llm)
     questions = [item["question"] for item in plan]
-    queries = [item["query"] for item in plan]
+    # 一条问题可能对应多条检索词（对比类问题按对象各搜一次），这里展平
+    queries = [query for item in plan for query in item["queries"]]
     cost_cents = tokens_to_cents(tokens, cents_per_1k=get_settings().llm_cents_per_1k_tokens)
     run.used_tokens += tokens
     run.used_cost_cents += cost_cents

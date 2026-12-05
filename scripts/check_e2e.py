@@ -1,0 +1,118 @@
+"""端到端抽检：固定 6 个课题各跑一遍，看真实检索下的报告质量与覆盖。
+
+为什么不用单题验收
+    一个课题跑通不代表没问题：不同题目命中的来源质量、能否覆盖每个子问题差别很大。
+    这里固定一组跨度较大的课题（工具选型、原理、成本、生态），每次改动后跑一遍。
+
+怎么避免和 worker 抢任务
+    脚本自己把运行置成 ``running`` 并写一个假 worker_id，worker 只认领 ``queued``，
+    所以不会出现「脚本跑一遍、worker 再跑一遍」。
+
+用法：
+    uv run python scripts/check_e2e.py            # 跑全部 6 题
+    uv run python scripts/check_e2e.py --limit 2  # 只跑前两题
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from datetime import datetime
+from pathlib import Path
+
+from sqlalchemy import select
+
+from app.db.models import Evidence, Report, Run, RunStatus, Source
+from app.db.session import SessionLocal
+from app.services.runs import create_run, execute_run
+
+TOPICS = [
+    "Qdrant 与 Milvus 的性能与成本对比",
+    "RAG 与长上下文方案在企业知识库上的取舍",
+    "PostgreSQL 与 MySQL 在写多读少场景下的差异",
+    "C++ 内存序与原子操作的最佳实践",
+    "LangGraph 与 Temporal 在长流程编排上的差异",
+    "向量检索里 HNSW 与 IVF 的召回率与构建成本",
+]
+
+OUT_DIR = Path(__file__).resolve().parent.parent / "evals" / "results"
+
+
+async def run_one(topic: str) -> dict:
+    """跑一个课题，返回统计。"""
+    async with SessionLocal() as session:
+        run = await create_run(session, topic=topic)
+        run_id = run.id
+        # 抢在 worker 前面：置 running + 假 worker_id，避免它被再次认领
+        run.status = RunStatus.RUNNING
+        run.worker_id = "e2e-script"
+        await session.commit()
+
+    async with SessionLocal() as session:
+        run = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one()
+        want = await execute_run(session, run)
+
+    async with SessionLocal() as session:
+        stored = await session.get(Run, run_id)
+        report = (
+            await session.execute(select(Report).where(Report.run_id == run_id))
+        ).scalar_one_or_none()
+        sources = (
+            await session.execute(select(Source).where(Source.run_id == run_id))
+        ).scalars().all()
+        evidence = (
+            await session.execute(select(Evidence).where(Evidence.run_id == run_id))
+        ).scalars().all()
+
+    domains = sorted({source.domain for source in sources})
+    covered = len({item.question for item in evidence if item.question})
+    return {
+        "topic": topic,
+        "run_id": run_id,
+        "status": stored.status if stored else "?",
+        "questions": want.get("questions", 0),
+        "sources": len(sources),
+        "domains": domains,
+        "evidence": len(evidence),
+        "covered_questions": covered,
+        "citations": len((report.citations or []) if report else []),
+        "verified_ratio": report.verified_ratio if report else 0.0,
+        "chars": len(report.markdown) if report else 0,
+    }
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser(description="端到端抽检")
+    parser.add_argument("--limit", type=int, default=0)
+    args = parser.parse_args()
+    topics = TOPICS[: args.limit] if args.limit else TOPICS
+
+    rows = []
+    for index, topic in enumerate(topics, 1):
+        print(f"\n[{index}/{len(topics)}] {topic}")
+        row = await run_one(topic)
+        rows.append(row)
+        print(
+            f"  状态 {row['status']} | 来源 {row['sources']}（域名 {len(row['domains'])}）"
+            f" | 证据 {row['evidence']} | 覆盖 {row['covered_questions']}/{row['questions']}"
+            f" | 引用 {row['citations']} | 可核查 {row['verified_ratio']:.2f} | {row['chars']} 字"
+        )
+        print(f"  域名: {', '.join(row['domains'][:8])}")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = OUT_DIR / f"e2e-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    path.write_text(
+        json.dumps({"generated_at": datetime.now().isoformat(timespec="seconds"), "rows": rows},
+                   ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"\n结果写入 {path}")
+
+    empty = [row for row in rows if row["sources"] == 0]
+    if empty:
+        print(f"⚠️ 有 {len(empty)} 题一条来源都没搜到，检查检索源是否可用")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
