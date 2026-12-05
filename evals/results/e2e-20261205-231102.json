@@ -1,0 +1,58 @@
+{
+  "generated_at": "2026-12-05T23:11:02",
+  "rows": [
+    {
+      "topic": "近期主流大模型（OpenAI、Anthropic、DeepSeek）的能力与定价档位差异",
+      "run_id": "1298119d-5db6-4e91-8973-3b3a34d4926b",
+      "status": "completed",
+      "questions": 5,
+      "sources": 21,
+      "domains": [
+        "api-docs.deepseek.com",
+        "ar5iv.labs.arxiv.org",
+        "arxiv.org",
+        "docs.aws.amazon.com",
+        "news.qiniu.com",
+        "openai.com",
+        "platform.claude.com",
+        "therouter.ai",
+        "www.cursor-ide.com",
+        "zenodo.org"
+      ],
+      "evidence": 26,
+      "covered_questions": 5,
+      "citations": 24,
+      "verified_ratio": 0.9583,
+      "chars": 2667
+    },
+    {
+      "topic": "MCP 协议是什么，它在 Agent 工具调用里解决什么问题",
+      "run_id": "6b91fd71-31c7-40e3-afc5-4165bd9636b2",
+      "status": "completed",
+      "questions": 5,
+      "sources": 34,
+      "domains": [
+        "aclanthology.org",
+        "ar5iv.labs.arxiv.org",
+        "bbs.huaweicloud.com",
+        "cloud.tencent.com.cn",
+        "developer.aliyun.com",
+        "dl.acm.org",
+        "modelcontextprotocol.com.cn",
+        "modelcontextprotocol.io",
+        "modelcontextprotocol.org",
+        "ojs.aaai.org",
+        "pypi.org",
+        "raw.githubusercontent.com",
+        "researchmonitor.ie",
+        "www.techrxiv.org",
+        "zenodo.org"
+      ],
+      "evidence": 22,
+      "covered_questions": 5,
+      "citations": 18,
+      "verified_ratio": 1.0,
+      "chars": 2224
+    }
+  ]
+}
