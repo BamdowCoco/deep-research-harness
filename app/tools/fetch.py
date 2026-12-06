@@ -1,4 +1,4 @@
-﻿"""抓取正文：检索只给摘要，报告要引用原文。
+"""抓取正文：检索只给摘要，报告要引用原文。
 
 职责
     - 给定若干 URL，取回 HTML 并用 trafilatura 抽正文；
@@ -95,13 +95,23 @@ async def fetch_html(url: str, *, timeout: float = _DEFAULT_TIMEOUT) -> str:
 
 
 async def fetch_texts(
-    urls: list[str], *, concurrency: int = 10, timeout: float = _DEFAULT_TIMEOUT
+    urls: list[str],
+    *,
+    concurrency: int = 10,
+    timeout: float = _DEFAULT_TIMEOUT,
+    budget: float | None = None,
 ) -> dict[str, str]:
     """并发抓多页正文。
+
+    ``budget`` 是整个批次的墙钟上限。单请求超时只约束「一次读」，遇到慢速分块
+    响应的站点仍可能拖几分钟——实测一个节点在抓取阶段跑了 808 秒、只抓到 5 页，
+    还因此被租约回收重跑。给了 ``budget`` 之后，到点就返回**已抓到的部分**，
+    慢站点只会让自己缺席，不会拖死整轮。
 
     :param urls: 目标地址列表（调用方负责去重与限量）。
     :param concurrency: 并发上限。
     :param timeout: 单请求超时（秒）。
+    :param budget: 整批墙钟上限（秒）；``None`` 表示不设。
     :return: ``url -> 正文``；抓不到的条目值为空串。
     """
     if not urls:
@@ -116,6 +126,16 @@ async def fetch_texts(
             async with semaphore:
                 results[url] = await fetch_one(client, url)
 
-        await asyncio.gather(*(worker(url) for url in urls))
+        tasks = [asyncio.create_task(worker(url)) for url in urls]
+        if budget is None:
+            await asyncio.gather(*tasks)
+        else:
+            done, pending = await asyncio.wait(tasks, timeout=budget)
+            for task in pending:
+                task.cancel()
+            if pending:
+                logger.warning(
+                    "fetch.budget_exceeded", extra={"budget": budget, "pending": len(pending)}
+                )
 
     return results
