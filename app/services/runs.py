@@ -326,7 +326,7 @@ async def _judge_evidence(
                 if dedup_key(quote) not in seen:
                     candidates.append((source, quote, score))
         candidates.sort(key=lambda item: -item[2])
-        plans.append((question, candidates[:_JUDGE_CANDIDATES]))
+        plans.append((question, _candidate_budget(candidates)))
 
     gate = asyncio.Semaphore(_JUDGE_CONCURRENCY)
     usages: list[LlmUsage] = []
@@ -389,9 +389,34 @@ _MAX_PAGE_CHARS = 4000
 #: 一次「能否回答问题」判定的候选句上限：太多会把单次调用拖到数分钟。
 #: 判定并发度：5 个问题串行时单节点能跑到 300 秒，并发 3 路可压到 1/2 以下。
 _JUDGE_CONCURRENCY = 3
-_JUDGE_CANDIDATES = 24
+#: 候选句基数按质量分动态调节：先取「相对最强分 45% 以上」的全部候选，
+#: 不足下限就补足，超过上限才截断。固定 24 条会把同一批材料里更好的句子挡在门外，
+#: 而 candidate 越多，单题「一条都留不下」的概率越低——这正是整题零证据的主因。
+_JUDGE_CANDIDATE_FLOOR = 24
+_JUDGE_CANDIDATE_CEIL = 64
+_JUDGE_RELATIVE_FLOOR = 0.45
 _EVIDENCE_PER_SOURCE = 6
 _EVIDENCE_PER_QUESTION = 8
+
+
+def _candidate_budget(candidates: list[Any]) -> list[Any]:
+    """按质量分决定这一题要送多少候选句给模型判定。
+
+    规则：保留相对最强分 45% 以上的候选，下限 24 条、上限 64 条。
+    质量普遍高（很多句子都在顶分附近）时就多送，质量参差时自动收缩，
+    避免为了一两道题把判定调用拖到几分钟。
+
+    :param candidates: 已按分数降序排列的 ``(source, quote, score)``。
+    :return: 本次实际要送判定的候选。
+    """
+    if not candidates:
+        return []
+    best = max(float(item[2]) for item in candidates)
+    relative = best * _JUDGE_RELATIVE_FLOOR
+    kept = [item for item in candidates if float(item[2]) >= relative]
+    if len(kept) < _JUDGE_CANDIDATE_FLOOR:
+        kept = candidates[:_JUDGE_CANDIDATE_FLOOR]
+    return kept[:_JUDGE_CANDIDATE_CEIL]
 _GAP_THRESHOLD = 2
 #: 每次运行最多补几个问题：再多就变成「无限重搜」，预算和时长都失控。
 _GAP_MAX_QUESTIONS = 3
@@ -405,6 +430,7 @@ async def _supplement_gaps(
     questions: list[str],
     queries: list[str],
     per_question: dict[str, int],
+    llm: tuple[str, str, str] | None = None,
 ) -> dict[str, Any]:
     """证据不足的问题，换一组检索词再搜一轮。
 
@@ -445,11 +471,30 @@ async def _supplement_gaps(
               break
 
           base = queries[index_of.get(question, 0)] if queries else question
-          # 换词要真的换：第一轮「原句 / 官方文档 / 定价」，第二轮「基准 / 对比 / 教程」
+          # 第一轮优先让模型按「缺什么」现场写检索词（带本画像的资料类型），
+          # 失败或模型不可用才退回固定模板——原模板只会追加 official/benchmark，
+          # 对历史、盘点、观念类课题方向是错的。
           variants_rounds = [
               [question, f"{base} official documentation", f"{base} pricing docs"],
               [f"{base} benchmark", f"{base} comparison", f"{base} 教程 对比"],
           ]
+          if round_index == 0 and llm is not None:
+              from app.graph.gap_queries import gap_queries
+
+              profile_out = await _step_output(session, run.id, "profile") or {}
+              made = await gap_queries(
+                  topic=run.topic,
+                  question=question,
+                  count=per_question.get(question, 0),
+                  source_types=[str(item) for item in profile_out.get("source_types") or []],
+                  domains=[_domain_of(url) for url in list(existing_urls)[:12]],
+                  llm=llm,
+              )
+              if made is not None:
+                  model_queries, gap_usage = made
+                  _bill(run, gap_usage, None)
+                  stats["model_queries"] = int(stats.get("model_queries", 0)) + len(model_queries)
+                  variants_rounds[0] = model_queries or variants_rounds[0]
           fresh: list[Any] = []
           for candidate in variants_rounds[round_index]:
               try:
@@ -1520,7 +1565,7 @@ async def _stage_evidence(
     evidence_count, per_question = await _judge_evidence(session, run, questions, llm, step)
     await session.commit()
 
-    supplement = await _supplement_gaps(session, run, questions, queries or [], per_question)
+    supplement = await _supplement_gaps(session, run, questions, queries or [], per_question, llm)
     evidence_count += int(supplement.get("new_evidence", 0))
 
     await _finish_step(
