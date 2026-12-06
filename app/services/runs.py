@@ -44,10 +44,6 @@ logger = get_logger(__name__)
 #: 每次运行最多抓几篇正文。官方文档优先，扩到 10 篇以提高证据密度。
 #: 抓取上限：抓取是证据的唯一来源，10 页对 20+ 条查询明显不够（实测只抓到 7/11 页）。
 #: 按查询数放大，并设硬上限控制耗时。
-#: 整批抓取的墙钟上限：慢站点只会让自己缺席，不能拖死整个节点。
-#: 重排候选上限：150 条一次交给模型要 304 秒，而 60 条之后进不了抓取名额。
-_RERANK_MAX_CANDIDATES = 60
-_FETCH_BUDGET_SECONDS = 90.0
 _FETCH_LIMIT = 10
 _FETCH_LIMIT_MAX = 30
 
@@ -432,9 +428,7 @@ _GAP_THRESHOLD = 2
 #: 每次运行最多补几个问题：再多就变成「无限重搜」，预算和时长都失控。
 _GAP_MAX_QUESTIONS = 3
 #: 每个缺口问题最多补几轮：第一轮换「官方文档 / 定价」，第二轮再换「基准 / 对比 / 教程」。
-#: 每个缺口问题只补一轮：实测第二轮基本是在换同义词，收益远低于第一轮
-#: （6 次补搜 = 3 缺口 × 2 轮，第二轮贡献常年为 0）。
-_GAP_ROUNDS = 1
+_GAP_ROUNDS = 2
 
 
 async def _supplement_gaps(
@@ -444,36 +438,22 @@ async def _supplement_gaps(
     queries: list[str],
     per_question: dict[str, int],
     llm: tuple[str, str, str] | None = None,
-    diagnose: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     """证据不足的问题，换一组检索词再搜一轮。
 
-    只补「判定全否」的题（有候选、但模型认为都答不了）：那才是「换资料类型」能救的缺口。
-    ``候选=0`` 说明检索阶段就没带回相关页面，再搜两轮多半同方向，属于白花钱。
+    只补「有缺口」的问题，且最多补 ``_GAP_MAX_QUESTIONS`` 个；每次补搜前过预算守卫，
+    超预算就放弃——补检索是锦上添花，不能把运行拖死。
 
     :param session: 数据库会话。
     :param run: 当前运行。
     :param questions: 问题原句。
     :param queries: 与 ``questions`` 对齐的检索词。
     :param per_question: 首轮取证后每个问题的证据条数。
-    :param llm: 模型配置；``None`` 时退回固定模板换词。
-    :param diagnose: 证据判定留下的「候选数/保留数」，用来区分缺口类型。
     :return: 补搜统计，写进步骤 output。
     """
     from app.services.settings import get_row
 
-    def _judged_all_out(question: str) -> bool:
-        """该题是不是「有候选但一条都没留下」。"""
-        info = (diagnose or {}).get(question) or {}
-        candidates = int(info.get("candidates", 0) or 0)
-        kept = int(info.get("kept", 0) or 0)
-        return candidates > 0 and kept == 0
-
-    gaps = [
-        q
-        for q in questions
-        if per_question.get(q, 0) < _GAP_THRESHOLD and (diagnose is None or _judged_all_out(q))
-    ]
+    gaps = [q for q in questions if per_question.get(q, 0) < _GAP_THRESHOLD]
     stats: dict[str, Any] = {
         "gap_questions": len(gaps),
         "supplemented": 0,
@@ -521,11 +501,6 @@ async def _supplement_gaps(
                   model_queries, gap_usage = made
                   _bill(run, gap_usage, None)
                   stats["model_queries"] = int(stats.get("model_queries", 0)) + len(model_queries)
-                  # 落库：只看计数没法判断「补搜无效是词写得差，还是根本没有这类资料」。
-                  # 记下每题实际发出的检索词，回归时能直接比对。
-                  stats.setdefault("model_query_list", []).append(
-                      {"question": question[:60], "queries": model_queries}
-                  )
                   variants_rounds[0] = model_queries or variants_rounds[0]
           fresh: list[Any] = []
           for candidate in variants_rounds[round_index]:
@@ -1462,15 +1437,13 @@ async def _stage_search(
             rerank_candidates(
                 topic=run.topic,
                 questions=queries,
-                # 候选上限 60：实测把 150 条一次交给模型重排要 304 秒，
-                # 而排序前 60 条之后的结果本来也进不了抓取名额。
                 candidates=[
                     {
                         "title": hit.title,
                         "domain": hit.domain,
                         "snippet": (hit.snippet or "")[:200],
                     }
-                    for hit in rerank_basis[:_RERANK_MAX_CANDIDATES]
+                    for hit in rerank_basis
                 ],
                 llm=llm,
             )
@@ -1534,7 +1507,7 @@ async def _stage_search(
                     continue
                 picked.add(hit.url)
                 targets.append(hit.url)
-    fetched.update(await fetch_texts(targets, budget=_FETCH_BUDGET_SECONDS))
+    fetched.update(await fetch_texts(targets))
 
     # 正文过短的用 DeepSeek Fetch 兜底：JS 渲染页自己只抓得到几百字
     # （实测 platform.claude.com/pricing 仅 340 字），服务端渲染能拿全。
@@ -1689,9 +1662,7 @@ async def _stage_evidence(
     )
     await session.commit()
 
-    supplement = await _supplement_gaps(
-        session, run, questions, queries or [], per_question, llm, diagnose
-    )
+    supplement = await _supplement_gaps(session, run, questions, queries or [], per_question, llm)
     evidence_count += int(supplement.get("new_evidence", 0))
 
     await _finish_step(

@@ -81,14 +81,6 @@ title 要求：把用户那句粗糙的课题收窄成一句更准的研究题�
   例：question=「Qdrant 与 Milvus 的最低硬件配置差异」→
   queries=["qdrant minimum hardware requirements", "milvus minimum hardware requirements",
   "qdrant milvus hardware comparison"]；
-- **每个问题至少两条「定向查询」**，不要只把问题拆成关键词：
-  ①「对象 + 资料类型」：把这类课题该找的资料类型直接写进查询
-     （如 `react.dev 版本政策 官方`、`阿贝尔奖 2026 获奖名单 官方`）；
-  ②「对象 + 一手来源」：直接指向承载答案的站点或载体
-     （如 `site:arxiv.org sleep deprivation effect size`、`博物馆 藏品 服饰 断代`）。
-  这两条的价值在于：只搜问题原句会拿到「年度盘点」「十大进展」这类二手综述，
-  答案往往在官方政策页、机构公告、论文与档案里——实测缺了这两条时，
-  一半以上的问题要等到补搜才拿到资料。
 - 每个问题再给一条 **en**：用英文写这个问题的技术关键词（专有名词照抄），
   用来查论文与代码仓（arxiv / GitHub）。中文课题也必须有 en，它是唯一能拿到
   论文原文与开源实现的入口；
