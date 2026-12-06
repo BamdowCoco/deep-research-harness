@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -420,10 +420,9 @@ const canCancel = computed(
     <aside class="card pad detail-pane">
       <div class="hint" style="letter-spacing: 0.08em">步骤详情 / 日志</div>
       <div style="font-weight: 600; margin: 6px 0 2px">{{ selected.node }}</div>
-      <div class="hint mono">
-        seq {{ selected.seq }} · {{ formatDuration(selected.ms) }} ·
-        {{ selected.tokens || 0 }} tokens · 花费 ¥{{ (selected.costCents / 100).toFixed(2) }}
-      </div>
+      <!-- 只保留序号与耗时：token 与花费在步骤粒度上记不全（取消/中断节点不记账），
+           展示出来会误导，真实花费看运行级字段 -->
+      <div class="hint mono">seq {{ selected.seq }} · {{ formatDuration(selected.ms) }}</div>
 
       <!-- 输入是上一步的产出（画像 → 子问题 → 正文 → 证据），没有对应关系就不显示，
            而不是挂一句「后端暂未回传输入」占位 -->
