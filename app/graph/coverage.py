@@ -47,10 +47,11 @@ def select_answerable(
     dropped: list[str] = []
     for question in questions:
         count, best = stats.get(question, (0, 0.0))
-        # 多条：既要有量，也要有一条真正强的；单条：必须强到能独立支撑。
+        # 只按「有足够多、且够强」的证据保留。
+        # 曾经允许「单条证据 + 高相关度」也进正文，实测观感很差：
+        # 一条孤证撑起一节，写出来全是「资料显示…可能…」，读者等于没拿到答案。
+        # 宁可把问题裁掉并在文末说明，也不要把半张答案当成答案。
         if count >= min_evidence and best >= strong_score:
-            kept.append(question)
-        elif count >= 1 and best >= weak_score:
             kept.append(question)
         else:
             dropped.append(question)

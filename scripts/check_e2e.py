@@ -58,6 +58,18 @@ TOPICS = [
     "Web 前端框架当前的选型考量（React、Vue、Svelte）",
 ]
 
+#: 留出集：**只用于验收，不参与调参**。
+#: 每次改动都跑这两套；只看 dev 集就调，很容易把提示词调到只对那几题有效
+#: （模式坍塌）。这 6 题刻意选了与 dev 集不同类型的题材，且都**不要**在开发时单独调试。
+HOLDOUT = [
+    "中国民间剪纸的题材分类与地域风格差异",
+    "欧洲中世纪城堡的防御结构与生活条件",
+    "睡眠不足对认知功能的实验证据与争议",
+    "白酒的香型分类与代表产区",
+    "昆虫社会性的演化与分工机制",
+    "开源许可证的类型差异与商业使用限制",
+]
+
 OUT_DIR = Path(__file__).resolve().parent.parent / "evals" / "results"
 
 
@@ -114,8 +126,20 @@ async def run_one(topic: str) -> dict:
 async def main() -> None:
     parser = argparse.ArgumentParser(description="端到端抽检")
     parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument(
+        "--set",
+        choices=["dev", "holdout", "both"],
+        default="dev",
+        help="dev=调参用的固定集；holdout=只看不调参的留出集；both=两套都跑",
+    )
     args = parser.parse_args()
-    topics = TOPICS[: args.limit] if args.limit else TOPICS
+    if args.set == "dev":
+        chosen = TOPICS
+    elif args.set == "holdout":
+        chosen = HOLDOUT
+    else:
+        chosen = TOPICS + HOLDOUT
+    topics = chosen[: args.limit] if args.limit else chosen
 
     rows = []
     for index, topic in enumerate(topics, 1):

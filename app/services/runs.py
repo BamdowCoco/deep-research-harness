@@ -313,6 +313,8 @@ async def _judge_evidence(
     # 之前是「逐题串行」：5 个问题 × 每次 40–60 秒，单节点 300 秒都跑不完，
     # 直接被租约回收、反复重跑（实测同题连跑 5 次、最长 305 秒）。
     plans: list[tuple[str, list[tuple[Source, str, float]]]] = []
+    #: 每题诊断：候选数 vs 最终保留数，用来区分「没搜到」与「搜到了但答不了」
+    diagnose: dict[str, dict[str, int]] = {}
     for question in questions:
         await check_cancelled(session, run)
         if llm is None:
@@ -326,7 +328,9 @@ async def _judge_evidence(
                 if dedup_key(quote) not in seen:
                     candidates.append((source, quote, score))
         candidates.sort(key=lambda item: -item[2])
-        plans.append((question, _candidate_budget(candidates)))
+        budgeted = _candidate_budget(candidates)
+        diagnose.setdefault(question, {})["candidates"] = len(budgeted)
+        plans.append((question, budgeted))
 
     gate = asyncio.Semaphore(_JUDGE_CONCURRENCY)
     usages: list[LlmUsage] = []
@@ -376,7 +380,8 @@ async def _judge_evidence(
                 )
         per_question[question] = len(seen) - before
         count += per_question[question]
-    return count, per_question
+        diagnose.setdefault(question, {})["kept"] = per_question[question]
+    return count, per_question, diagnose
 
 
 #: 某个问题的证据少于这个数，就认为取证不足，值得补搜一次。
@@ -1562,7 +1567,9 @@ async def _stage_evidence(
     await check_budget(session, run)
     step = await _start_step(session, run, "evidence_judge")
     t0 = time.perf_counter()
-    evidence_count, per_question = await _judge_evidence(session, run, questions, llm, step)
+    evidence_count, per_question, diagnose = await _judge_evidence(
+        session, run, questions, llm, step
+    )
     await session.commit()
 
     supplement = await _supplement_gaps(session, run, questions, queries or [], per_question, llm)
@@ -1571,7 +1578,9 @@ async def _stage_evidence(
     await _finish_step(
         session,
         step,
-        output={"evidence": evidence_count, **supplement},
+        # diagnose 只进步骤输出（开发诊断用），不写进报告：
+        # 「为什么这题没答」是流水线的问题，不该让读报告的人承担。
+        output={"evidence": evidence_count, **supplement, "diagnose": diagnose},
         latency_ms=int((time.perf_counter() - t0) * 1000),
             run=run,
     )
