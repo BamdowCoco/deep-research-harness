@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { deleteRun, listRuns, statusLabel, statusTone, toRunRow } from "../api";
 import { runs as mockRuns } from "../data";
@@ -9,20 +9,27 @@ const filter = ref<"all" | "active" | "done">("all");
 const list = ref<any[]>([]);
 const offline = ref(false);
 const loading = ref(false);
+const updatedAt = ref("");
 const page = ref(0);
 const pageSize = 20;
 const total = ref(0);
 
-/** 排序与筛选都在后端做：前端只负责翻页，避免「当前页再排一次」的错觉。 */
-async function load() {
-  loading.value = true;
+/**
+ * 排序与筛选都在后端做：前端只负责翻页，避免「当前页再排一次」的错觉。
+ *
+ * @param silent 定时轮询用：不显示「刷新中」，避免每 5 秒闪一次
+ */
+async function load(silent = false) {
+  if (!silent) loading.value = true;
   try {
     const data = await listRuns(pageSize, page.value * pageSize, filter.value);
     list.value = data.items.map(toRunRow);
     total.value = data.total;
+    offline.value = false;
+    updatedAt.value = new Date().toLocaleTimeString("zh-CN", { hour12: false });
   } catch {
     offline.value = true;
-    list.value = (mockRuns as any[]).slice(0, pageSize);
+    if (!silent) list.value = (mockRuns as any[]).slice(0, pageSize);
     total.value = mockRuns.length;
   } finally {
     loading.value = false;
@@ -65,7 +72,20 @@ function nextPage() {
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const visible = computed(() => list.value);
 
-onMounted(load);
+// 定时刷新：列表页常在开着看进度，手动点不知道点没点到，也不该靠人记得点。
+// 5 秒轮询一次；页面隐藏时跳过请求（省流量，也不干扰后台标签页）。
+let timer: number | null = null;
+
+onMounted(() => {
+  load();
+  timer = window.setInterval(() => {
+    if (document.visibilityState === "visible" && !loading.value) load(true);
+  }, 5000);
+});
+
+onUnmounted(() => {
+  if (timer !== null) window.clearInterval(timer);
+});
 
 function open(id: string) {
   router.push(`/runs/${id}`);
@@ -132,7 +152,10 @@ function pct(used: number, max: number) {
           </svg>
           选择
         </button>
-        <button class="btn ghost" @click="load()">刷新</button>
+        <button class="btn ghost" :disabled="loading" @click="load()">
+          {{ loading ? "刷新中…" : "刷新" }}
+        </button>
+        <span class="hint refresh-note">{{ updatedAt ? `上次更新 ${updatedAt}` : "" }}</span>
         <button class="btn primary" @click="router.push('/runs/new')">新建任务</button>
       </template>
       <template v-else>
@@ -171,10 +194,10 @@ function pct(used: number, max: number) {
             <input type="checkbox" :checked="allChecked" @change="toggleAll" aria-label="全选" />
           </th>
           <th>课题</th>
-          <th class="col-status">状态</th>
-          <th class="num col-steps">步数</th>
-          <th class="num col-budget">预算消耗</th>
-          <th class="num col-cost">费用</th>
+          <th class="col-status center">状态</th>
+          <th class="num col-steps center">步数</th>
+          <th class="num col-budget center">预算消耗</th>
+          <th class="num col-cost center">费用</th>
           <th class="col-time">更新</th>
         </tr>
       </thead>
@@ -192,13 +215,13 @@ function pct(used: number, max: number) {
             <div class="topic-cell" :title="r.topic">{{ shortTopic(r.topic) }}</div>
             <div class="hint mono run-meta">{{ r.id }} · {{ r.sandbox ? "允许代码执行" : "仅检索" }}</div>
           </td>
-          <td><span class="pill" :class="statusTone(r.status)"><i class="dot" />{{ statusLabel(r.status) }}</span></td>
-          <td class="num mono">{{ r.steps }} / {{ r.maxSteps }}</td>
-          <td class="num" style="min-width: 120px">
+          <td class="center"><span class="pill" :class="statusTone(r.status)"><i class="dot" />{{ statusLabel(r.status) }}</span></td>
+          <td class="num mono center">{{ r.steps }} / {{ r.maxSteps }}</td>
+          <td class="num center col-budget">
             <div class="bar" :class="{ warn: pct(r.costCents, r.maxCostCents) > 80 }"><i :style="{ width: pct(r.costCents, r.maxCostCents) + '%' }" /></div>
             <div class="hint mono">{{ pct(r.costCents, r.maxCostCents) }}%</div>
           </td>
-          <td class="num mono">¥{{ (r.costCents / 100).toFixed(2) }}</td>
+          <td class="num mono center">{{ "¥" }}{{ (r.costCents / 100).toFixed(2) }}</td>
           <td class="hint">{{ r.updatedAt }}</td>
         </tr>
         <tr v-if="!loading && !visible.length">
@@ -229,9 +252,12 @@ function pct(used: number, max: number) {
 .runs-table { table-layout: fixed; width: 100%; }
 /* id 行不换行：固定布局下它会顶出单元格、压到状态列上；截断即可 */
 .run-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.runs-table .col-status { width: 96px; }
+.runs-table .col-status { width: 92px; }
+/* 窄且变化不大的列居中：状态、步数、预算、费用；课题与更新保持左对齐 */
+.runs-table th.center, .runs-table td.center { text-align: center; }
+.runs-table .bar { max-width: 96px; margin: 0 auto; }
 .runs-table .col-steps { width: 84px; }
-.runs-table .col-budget { width: 168px; }
+.runs-table .col-budget { width: 132px; }
 .runs-table .col-cost { width: 92px; }
 .runs-table .col-time { width: 150px; }
 .topic-cell {
