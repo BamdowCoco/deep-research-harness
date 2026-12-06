@@ -1,4 +1,4 @@
-"""规划：把课题拆成 3–5 个子问题。
+﻿"""规划：把课题拆成 3–5 个子问题。
 
 有模型时让模型拆，失败或无 key 时用规则拆——规则版保证本地与 CI 可用，
 也让评测在没有模型的情况下可复现。
@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import datetime
@@ -210,6 +211,55 @@ def _normalize_plan(raw: list[Any]) -> list[dict[str, str]]:
     return items
 
 
+async def suggest_title(
+    topic: str, llm: tuple[str, str, str], *, timeout: float = 45.0
+) -> str | None:
+    """给用户一个「更合适的标题」建议，由用户决定要不要采纳。
+
+    为什么不再自动改：agent 生成的标题不一定合适（实测把「AI 对互联网行业的影响」
+    改成「AI 推理成本与协议演进」），用户应该有采纳与否的权力，并能重复生成。
+
+    :param topic: 用户原课题。
+    :param llm: ``(base_url, api_key, model)``。
+    :param timeout: 单次调用超时。
+    :return: 建议标题（≤30 字）；失败返回 ``None``。
+    """
+    base_url, api_key, model = llm
+    prompt = (
+        f"课题：{topic}\n\n"
+        "请把它收窄成一句更准确、便于检索与归档的研究标题。要求：\n"
+        "- 不超过 24 字；保住原意，不得替换成更窄的技术主题（问「影响」不能改成问「成本」）；\n"
+        "- 不要写成「研究报告」「深度分析」这类空壳；\n"
+        "- 只输出标题本身，不要引号、不要解释。"
+    )
+    try:
+        async with asyncio.timeout(timeout):
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(
+                    f"{base_url.rstrip('/')}/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={
+                        "model": model,
+                        "temperature": 0,
+                        "messages": [
+                            {"role": "system", "content": "你只输出一个中文标题。"},
+                            {"role": "user", "content": prompt},
+                        ],
+                    },
+                )
+                response.raise_for_status()
+                payload = response.json()
+    except Exception as exc:  # noqa: BLE001 - 生成失败就告诉前端
+        logger.warning("title.suggest_failed", extra={"error": str(exc)})
+        return None
+
+    text = str(payload["choices"][0]["message"]["content"]).strip().strip('"“”')
+    text = text.splitlines()[0].strip() if text else ""
+    if not text:
+        return None
+    return text[:30] + ("…" if len(text) > 30 else "")
+
+
 async def plan_questions(
     topic: str,
     llm: tuple[str, str, str] | None = None,
@@ -228,3 +278,4 @@ async def plan_questions(
     if planned:
         return planned, tokens
     return [{"question": q, "queries": [q]} for q in rule_plan(topic)], LlmUsage()
+

@@ -119,6 +119,23 @@ export async function listRuns(limit = 20, offset = 0, scope = "all"): Promise<R
   return res.json();
 }
 
+/**
+ * 让模型给课题生成一个标题建议（不改任何数据，采纳与否由用户决定）。
+ *
+ * @param topic 用户写的课题
+ * @returns 建议标题
+ */
+export async function suggestTitle(topic: string): Promise<string> {
+  const res = await fetch(`${API}/runs/titles/suggest`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ topic }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as { title: string };
+  return data.title;
+}
+
 export async function createRun(
   topic: string,
   maxSteps?: number,
@@ -406,3 +423,4 @@ export async function getEvalOverview(): Promise<Omit<EvalSuite, "available">> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
+

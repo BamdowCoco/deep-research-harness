@@ -66,7 +66,7 @@ async def create_run(
     max_tokens: int | None = None,
     max_cost_cents: int | None = None,
     allow_code: bool = False,
-    auto_title: bool = True,
+    auto_title: bool = False,
 ) -> Run:
     """创建一次运行（排队态），预算取默认值或调用方指定值。
 

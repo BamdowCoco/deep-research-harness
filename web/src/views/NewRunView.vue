@@ -1,7 +1,7 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { createRun, getSettings, NEEDS_SETUP } from "../api";
+import { createRun, getSettings, NEEDS_SETUP, suggestTitle } from "../api";
 
 const router = useRouter();
 const canRun = ref(true);
@@ -21,7 +21,36 @@ const topic = ref("");
 const budget = ref("标准");
 const sandbox = ref(true);
 // 是否让 agent 根据课题内容生成一个更准的标题；关掉就用用户写的原课题
-const autoTitle = ref(true);
+// 标题建议：只有用户点「生成标题」才调模型，采纳与否由用户决定
+const autoTitle = ref(false);
+const titleSuggestion = ref("");
+const titleError = ref("");
+const suggesting = ref(false);
+
+/**
+ * 请模型给一个标题建议（可反复点击换一版）。
+ */
+async function askTitle() {
+  if (suggesting.value || topic.value.trim().length < 4) return;
+  suggesting.value = true;
+  titleError.value = "";
+  try {
+    titleSuggestion.value = await suggestTitle(topic.value.trim());
+  } catch {
+    titleError.value = "标题生成失败，可以直接用你写的课题";
+  } finally {
+    suggesting.value = false;
+  }
+}
+
+/**
+ * 采纳建议：把课题输入框换成建议标题，之后提交的就是这个标题。
+ */
+function adoptTitle() {
+  if (!titleSuggestion.value) return;
+  topic.value = titleSuggestion.value;
+  titleSuggestion.value = "";
+}
 // 检索源只在「设置」里配置；这里只展示当前值。
 // 原来的下拉列的是 searxng/mock，既与设置冲突，又从未提交给后端（createRun 不带该字段），
 // 属于纯装饰控件，已删除。
@@ -103,9 +132,27 @@ async function submit() {
   <div class="grid two">
     <div class="card pad">
       <div class="field">
-        <label>研究课题</label>
+        <div class="label-row">
+          <label>研究课题</label>
+          <!-- 标题由用户手动触发：agent 起的名字不一定合适，采纳与否、要不要换一版都由人决定 -->
+          <button
+            class="link-btn"
+            type="button"
+            :disabled="suggesting || topic.trim().length < 4"
+            @click="askTitle"
+          >
+            {{ suggesting ? "生成中…" : "生成标题" }}
+          </button>
+        </div>
         <textarea v-model="topic" placeholder="例如：2026 年向量数据库选型，比较 Qdrant、Milvus、pgvector 的成本与召回" />
         <div class="hint" style="margin-top: 5px">写清对象、维度、时间范围；系统会拆成 3–5 个子问题。</div>
+        <div v-if="titleSuggestion" class="title-suggest">
+          <span class="title-text">{{ titleSuggestion }}</span>
+          <button class="link-btn" type="button" @click="adoptTitle">采纳</button>
+          <button class="link-btn" type="button" :disabled="suggesting" @click="askTitle">换一版</button>
+          <button class="link-btn muted" type="button" @click="titleSuggestion = ''">不用</button>
+        </div>
+        <div v-if="titleError" class="hint" style="margin-top: 6px; color: var(--warn)">{{ titleError }}</div>
       </div>
 
       <div class="field">
@@ -146,16 +193,12 @@ async function submit() {
         <div class="hint">执行在无网络沙箱里，需要人工确认后才会运行。</div>
       </div>
 
-      <div class="field">
+      <div class="field" v-if="false">
         <label class="check">
           <input v-model="autoTitle" type="checkbox" />
           <span class="box" />
           <span>让 agent 生成更合适的标题</span>
         </label>
-        <div class="hint">
-          开启后，agent 会把上面这句课题收窄成一句更准的题目，用作报告标题与导出文件名；
-          超过 30 字会被硬截断并加省略号。关掉则直接用你写的原话。
-        </div>
       </div>
     </div>
 
@@ -211,4 +254,21 @@ async function submit() {
   padding: 0 2px;
 }
 .provider-edit:hover { text-decoration: underline; }
+</style>
+
+<style scoped>
+/* 标题建议行：默认不出现，点了「生成标题」才展开 */
+.label-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.link-btn {
+  border: 0; background: none; padding: 2px 4px; cursor: pointer;
+  font-size: 12px; color: var(--indigo); min-height: 24px;
+}
+.link-btn:disabled { color: var(--muted); cursor: default; }
+.link-btn.muted { color: var(--muted); }
+.title-suggest {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-top: 8px; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: #fafbfd;
+}
+.title-text { font-size: 13px; font-weight: 600; color: var(--ink); }
 </style>

@@ -20,9 +20,12 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AppError, ErrorCode
 from app.db.models import Run
 from app.db.session import get_session
+from app.graph.planner import suggest_title
 from app.services import runs as run_service
+from app.services.settings import get_row as get_settings_row
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
@@ -33,7 +36,34 @@ class CreateRunIn(BaseModel):
     max_tokens: int | None = Field(default=None, ge=1000, le=2_000_000)
     max_cost_cents: int | None = Field(default=None, ge=1, le=100_000)
     allow_code: bool = False
-    auto_title: bool = True
+    #: 默认关闭：标题由用户在界面上手动「生成标题」再决定是否采纳，
+    #: 自动改名会把用户原话悄悄换掉（实测把「行业影响」改成「推理成本」）。
+    auto_title: bool = False
+
+
+class SuggestTitleIn(BaseModel):
+    """生成标题建议的入参。"""
+
+    topic: str = Field(min_length=2, max_length=500)
+
+
+@router.post("/titles/suggest")
+async def suggest_run_title(
+    payload: SuggestTitleIn,
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, str]:
+    """给课题生成一个标题建议（不改库，采纳与否由用户决定）。"""
+    row = await get_settings_row(session)
+    if not row.llm_api_key:
+        raise AppError(
+            ErrorCode.LLM_NOT_CONFIGURED,
+            "还没有配置模型 key，无法生成标题",
+            status_code=409,
+        )
+    title = await suggest_title(payload.topic, (row.llm_base_url, row.llm_api_key, row.llm_model))
+    if title is None:
+        raise AppError(ErrorCode.UPSTREAM_ERROR, "标题生成失败，请重试", status_code=502)
+    return {"title": title}
 
 
 def _updated_at(run: Run) -> str | None:
