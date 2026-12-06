@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -100,6 +100,30 @@ function applyDto(dto: any) {
   const planner = (dto.steps_detail || []).find((s: any) => s.node === "planner");
   originalTopic.value = String(planner?.output?.original_topic || "");
   profileName.value = String(planner?.output?.profile || "");
+  // 每个节点的「输入」不是后端字段，而是上一步的产出：拆题吃画像、检索吃子问题、
+// 写作吃证据。这里按上下游关系现算，避免界面上挂一句「暂未回传输入」。
+  const rawSteps = (dto.steps_detail || []) as any[];
+  const outOf = (node: string) =>
+    rawSteps.find((item) => item.node === node)?.output || {};
+  const profileOut = outOf("profile");
+  const plannerOut = outOf("planner");
+  const searchOut = outOf("search");
+  const evidenceOut = outOf("evidence_judge");
+  const writerOut = outOf("writer");
+  const inputs: Record<string, string> = {
+    profile: `课题：${plannerOut.original_topic || dto.topic}`,
+    planner: profileOut.archetype
+      ? `画像：${profileOut.archetype}（${(profileOut.dimensions || []).length} 维）`
+      : `课题：${dto.topic}`,
+    search: `子问题 ${(plannerOut.questions || []).length} 个 → 检索词 ${
+      (plannerOut.queries || []).length
+    } 条`,
+    evidence_judge: `已抓正文 ${searchOut.fetched ?? "—"} 个来源`,
+    writer: `证据 ${evidenceOut.evidence ?? "—"} 条，未覆盖问题 ${
+      (dto.steps_detail || []).filter((s: any) => s.node === "cancel").length ? "—" : "见报告"
+    }`,
+    verifier: `引用 ${writerOut.citations ?? "—"} 条待核对`,
+  };
   stepList.value = (dto.steps_detail || []).map((s: any) => ({
     seq: s.seq,
     node: s.node,
@@ -111,7 +135,7 @@ function applyDto(dto: any) {
     tokens: s.tokens || 0,
     costCents: s.cost_cents || 0,
     summary: summarize(s.output),
-    input: "（后端暂未回传输入）",
+    input: inputs[s.node] || "",
     output: s.output ? JSON.stringify(s.output, null, 2) : "",
   }));
   const keep = stepList.value.find((s) => s.seq === selected.value?.seq);
@@ -397,10 +421,17 @@ const canCancel = computed(
     <aside class="card pad detail-pane">
       <div class="hint" style="letter-spacing: 0.08em">步骤详情 / 日志</div>
       <div style="font-weight: 600; margin: 6px 0 2px">{{ selected.node }}</div>
-      <div class="hint mono">seq {{ selected.seq }} · {{ formatDuration(selected.ms) }} · {{ selected.costCents }} 分</div>
+      <div class="hint mono">
+        seq {{ selected.seq }} · {{ formatDuration(selected.ms) }} ·
+        {{ selected.tokens || 0 }} tokens · 花费 ¥{{ (selected.costCents / 100).toFixed(2) }}
+      </div>
 
-      <div style="margin-top: 14px" class="hint">输入</div>
-      <pre class="code">{{ selected.input || "（无）" }}</pre>
+      <!-- 输入是上一步的产出（画像 → 子问题 → 正文 → 证据），没有对应关系就不显示，
+           而不是挂一句「后端暂未回传输入」占位 -->
+      <template v-if="selected.input">
+        <div style="margin-top: 14px" class="hint">输入</div>
+        <pre class="code">{{ selected.input }}</pre>
+      </template>
 
       <div style="margin-top: 12px" class="hint">输出</div>
       <pre class="code">{{ selected.output || "运行中，暂无输出" }}</pre>
