@@ -386,6 +386,8 @@ async def _judge_evidence(
 
 #: 某个问题的证据少于这个数，就认为取证不足，值得补搜一次。
 #: 正文短于这个字符数，就用 DeepSeek Fetch 兜底重抓。
+#: sources.url 是 varchar(512)；超长 URL 多为检索 API 的查询串，直接丢。
+_MAX_URL_CHARS = 500
 _THIN_PAGE_CHARS = 500
 _MAX_PAGE_CHARS = 4000
 
@@ -514,11 +516,16 @@ async def _supplement_gaps(
                   hit
                   for hit in hits
                   if hit.url not in existing_urls
+                  and len(hit.url or "") <= _MAX_URL_CHARS
                   and reject_reason(
                       hit.url, hit.title, hit.snippet, candidate, score=hit.score
                   )
                   is None
               ][:3]
+              # 同一条检索可能返回重复 URL：先按 URL 去重再入库，
+              # 否则 (run_id,url) 唯一键会抛 IntegrityError、整条运行回滚。
+              seen_round: set[str] = set()
+              fresh = [h for h in fresh if not (h.url in seen_round or seen_round.add(h.url))]
               if fresh:
                   break
 
@@ -1369,6 +1376,10 @@ async def _stage_search(
             # 二手站与跑题页。这个信号比我们按字面重合算的覆盖率可靠，先用它一刀切。
             if hit.score is not None and hit.score < _MIN_SEARCH_SCORE:
                 dropped["low_quality"] = dropped.get("low_quality", 0) + 1
+                continue
+            # URL 超长（检索 API 的查询串）既存不进 sources.url(512)，也不是文章页
+            if len(hit.url or "") > _MAX_URL_CHARS:
+                dropped["long_url"] = dropped.get("long_url", 0) + 1
                 continue
             # 准入：查词页、与检索词几乎无交集的页面在抓正文前就挡掉
             if is_foreign_page(hit.url, hit.title, run.topic):
