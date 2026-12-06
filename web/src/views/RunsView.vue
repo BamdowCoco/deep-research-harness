@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { deleteRun, listRuns, statusLabel, statusTone, toRunRow } from "../api";
@@ -271,12 +271,14 @@ function pct(used: number, max: number) {
 .run-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 列宽用百分比而不是固定像素：页面变窄时这些列一起缩，把宽度让给课题列。
    固定像素会在窄屏下把课题列挤成一条竖线（实测折成 6 行）。 */
-.runs-table .col-status { width: 9%; }
+.runs-table .col-status { width: 11%; }
+/* 胶囊不换行：状态文案固定（已完成/已取消…），换行会顶出列宽 */
+.runs-table .pill { white-space: nowrap; }
 /* 窄且变化不大的列居中：状态、步数、预算、费用；课题与更新保持左对齐 */
 .runs-table th.center, .runs-table td.center { text-align: center; }
 .runs-table .bar { max-width: 112px; margin: 0 auto; }
 .runs-table .col-steps { width: 8%; }
-.runs-table .col-budget { width: 13%; }
+.runs-table .col-budget { width: 12%; }
 .runs-table .col-cost { width: 9%; }
 .runs-table .col-time { width: 12%; }
 .topic-cell {
