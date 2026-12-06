@@ -155,7 +155,6 @@ function pct(used: number, max: number) {
         <button class="btn ghost" :disabled="loading" @click="load()">
           {{ loading ? "刷新中…" : "刷新" }}
         </button>
-        <span class="hint refresh-note">{{ updatedAt ? `上次更新 ${updatedAt}` : "" }}</span>
         <button class="btn primary" @click="router.push('/runs/new')">新建任务</button>
       </template>
       <template v-else>
@@ -183,7 +182,9 @@ function pct(used: number, max: number) {
     <a href="#" :class="{ 'router-link-active': filter === 'all' }" @click.prevent="setFilter('all')">全部</a>
     <a href="#" :class="{ 'router-link-active': filter === 'active' }" @click.prevent="setFilter('active')">进行中</a>
     <a href="#" :class="{ 'router-link-active': filter === 'done' }" @click.prevent="setFilter('done')">已结束</a>
-    <span class="hint" style="margin-left: auto; align-self: center">共 {{ total }} 条</span>
+    <span class="hint" style="margin-left: auto; align-self: center">
+          共 {{ total }} 条<span v-if="updatedAt" class="refresh-note"> · 上次更新 {{ updatedAt }}</span>
+        </span>
   </div>
 
   <div class="card">
@@ -252,14 +253,14 @@ function pct(used: number, max: number) {
 .runs-table { table-layout: fixed; width: 100%; }
 /* id 行不换行：固定布局下它会顶出单元格、压到状态列上；截断即可 */
 .run-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.runs-table .col-status { width: 92px; }
+.runs-table .col-status { width: 104px; }
 /* 窄且变化不大的列居中：状态、步数、预算、费用；课题与更新保持左对齐 */
 .runs-table th.center, .runs-table td.center { text-align: center; }
-.runs-table .bar { max-width: 96px; margin: 0 auto; }
-.runs-table .col-steps { width: 84px; }
-.runs-table .col-budget { width: 132px; }
-.runs-table .col-cost { width: 92px; }
-.runs-table .col-time { width: 150px; }
+.runs-table .bar { max-width: 112px; margin: 0 auto; }
+.runs-table .col-steps { width: 96px; }
+.runs-table .col-budget { width: 156px; }
+.runs-table .col-cost { width: 104px; }
+.runs-table .col-time { width: 168px; }
 .topic-cell {
   font-weight: 500;
   word-break: break-word;
