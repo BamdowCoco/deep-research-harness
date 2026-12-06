@@ -276,6 +276,9 @@ function pct(used: number, max: number) {
 .runs-table .pill { white-space: nowrap; }
 /* 窄且变化不大的列居中：状态、步数、预算、费用；课题与更新保持左对齐 */
 .runs-table th.center, .runs-table td.center { text-align: center; }
+/* 居中列的左右内边距收紧：11% 的状态列减去 28px 内边距只剩 55px，
+   装不下 65px 的胶囊，会被挤到不居中。收紧到 6px 后内容区足够。 */
+.runs-table th.center, .runs-table td.center { padding-left: 6px; padding-right: 6px; }
 .runs-table .bar { max-width: 112px; margin: 0 auto; }
 .runs-table .col-steps { width: 8%; }
 .runs-table .col-budget { width: 12%; }
