@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -237,7 +237,6 @@ async function requestCancel() {
 }
 
 const reversedSteps = computed(() => [...stepList.value].reverse());
-const totalCost = computed(() => stepList.value.reduce((n, s) => n + s.costCents, 0));
 const pct = (used: number, max: number) => (max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 0);
 const runPct = computed(() => pct(run.value.costCents, run.value.maxCostCents));
 // 取消后状态不会立刻变终态（等 worker 收尾），所以还要看 cancel_requested：
@@ -437,7 +436,9 @@ const canCancel = computed(
       <pre class="code">{{ selected.output || "运行中，暂无输出" }}</pre>
 
       <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line)" class="kv">
-        <span class="k">本次累计</span><span class="mono">¥{{ (totalCost / 100).toFixed(2) }}</span>
+        <!-- 「本次累计」已移除：它把各步骤 cost_cents 相加，但取消/中断节点不记账、
+             旧运行的历史数据也缺字段，算出来常常是 0，会让人误以为没花钱。
+             真实花费以任务列表与运行概览里的 run.used_cost_cents 为准。 -->
         <span class="k">错误</span><span>{{ selected.status === "failed" ? "见输出" : "无" }}</span>
       </div>
     </aside>
