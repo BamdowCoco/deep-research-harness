@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { deleteRun, listRuns, statusLabel, statusTone, toRunRow } from "../api";
 import { runs as mockRuns } from "../data";
@@ -88,19 +88,37 @@ function nextPage() {
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const visible = computed(() => list.value);
 
-// 定时刷新：列表页常在开着看进度，手动点不知道点没点到，也不该靠人记得点。
-// 5 秒轮询一次；页面隐藏时跳过请求（省流量，也不干扰后台标签页）。
+// 定时刷新：有进行中的任务时才追进度，全部结束就降频，避免空转打扰后端。
+// 页面隐藏时一律跳过请求。
+const POLL_ACTIVE_MS = 5000;
+const POLL_IDLE_MS = 30000;
 let timer: number | null = null;
+let idleTimer: number | null = null;
 
-onMounted(() => {
-  load();
+/** 列表里是否有还在跑的任务（决定用哪个轮询频率）。 */
+const hasActive = computed(() =>
+  list.value.some((item: any) => item.status === "running" || item.status === "queued"),
+);
+
+function schedulePoll() {
+  if (timer !== null) window.clearInterval(timer);
+  const interval = hasActive.value ? POLL_ACTIVE_MS : POLL_IDLE_MS;
   timer = window.setInterval(() => {
     if (document.visibilityState === "visible" && !loading.value) load(true);
-  }, 5000);
+  }, interval);
+}
+
+onMounted(async () => {
+  await load();
+  schedulePoll();
 });
+
+// 任务全部结束后把频率降下来（不必等下一次整轮刷新才生效）
+watch(hasActive, () => schedulePoll());
 
 onUnmounted(() => {
   if (timer !== null) window.clearInterval(timer);
+  if (idleTimer !== null) window.clearTimeout(idleTimer);
 });
 
 function open(id: string) {
