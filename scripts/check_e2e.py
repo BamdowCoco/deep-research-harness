@@ -144,7 +144,29 @@ async def main() -> None:
     rows = []
     for index, topic in enumerate(topics, 1):
         print(f"\n[{index}/{len(topics)}] {topic}")
-        row = await run_one(topic)
+        try:
+            row = await run_one(topic)
+        except Exception as exc:  # noqa: BLE001 - 一题失败不该废掉整批
+            # 上一版没有这层保护：任何一题抛异常，整轮抽检直接退出、结果文件也不写，
+            # 等于白跑 20 分钟。失败也要留一行，便于单独重跑。
+            print(f"  失败：{type(exc).__name__}: {exc}")
+            rows.append(
+                {
+                    "topic": topic,
+                    "run_id": "",
+                    "status": "error",
+                    "questions": 0,
+                    "sources": 0,
+                    "domains": [],
+                    "evidence": 0,
+                    "covered_questions": 0,
+                    "citations": 0,
+                    "verified_ratio": 0.0,
+                    "chars": 0,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            )
+            continue
         rows.append(row)
         print(
             f"  状态 {row['status']} | 来源 {row['sources']}（域名 {len(row['domains'])}）"
