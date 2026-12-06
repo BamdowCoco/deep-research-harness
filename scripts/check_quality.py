@@ -325,6 +325,7 @@ async def inspect(run_id: str, *, with_agent: bool = False) -> str:
         _check_report(markdown, citations, {s.id for s in sources}),
         list(steps),
     )
+    text += _gap_section(list(steps))
     if with_agent:
         text += await _agent_review(run.topic, questions, list(sources), list(evidence), markdown)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -470,6 +471,38 @@ async def _agent_review(
     out += ["", "### 可执行的改动（按优先级）", ""]
     out += [f"{i}. {item}" for i, item in enumerate(review.get("actions") or [], 1)] or ["- 无"]
     return "\n".join(out) + "\n"
+
+
+def _gap_section(steps: list[RunStep]) -> str:
+    """把证据判定的 diagnose 汇总成「缺口分类」，只进开发体检、不进报告。
+
+    三类缺口对应三种修法：
+    - **未命中**：检索/抓取没带回任何相关句子 → 查检索词与抓取名额；
+    - **判定全否**：有候选但模型认为都答不了 → 查抓到的页面是不是答非所问；
+    - **证据不足**：有 1 条但不到 2 条 → 查该题的资料是否本就稀薄。
+
+    :param steps: 本次运行的步骤。
+    :return: Markdown 小节。
+    """
+    step = next((item for item in steps if item.node == "evidence_judge"), None)
+    diagnose = ((step.output or {}) if step else {}).get("diagnose") or {}
+    if not diagnose:
+        return ""
+    buckets = {"未命中": [], "判定全否": [], "证据不足": []}
+    for question, info in diagnose.items():
+        candidates = int(info.get("candidates", 0) or 0)
+        kept = int(info.get("kept", 0) or 0)
+        if candidates == 0:
+            buckets["未命中"].append(question)
+        elif kept == 0:
+            buckets["判定全否"].append(question)
+        elif kept < 2:
+            buckets["证据不足"].append(question)
+    lines = ["", "## 5. 缺口分类（开发侧，不写入报告）", ""]
+    for label, items in buckets.items():
+        detail = "　" + "；".join(q[:24] for q in items) if items else ""
+        lines.append(f"- **{label}**：{len(items)} 题{detail}")
+    return "\n".join(lines) + "\n"
 
 
 def _summary_row(run_id: str, topic: str, lines: list[str], issues: str) -> dict[str, str]:

@@ -514,7 +514,10 @@ async def _supplement_gaps(
                   hit
                   for hit in hits
                   if hit.url not in existing_urls
-                  and reject_reason(hit.url, hit.title, hit.snippet, candidate) is None
+                  and reject_reason(
+                      hit.url, hit.title, hit.snippet, candidate, score=hit.score
+                  )
+                  is None
               ][:3]
               if fresh:
                   break
@@ -1183,6 +1186,46 @@ def _looks_relevant(page_text: str, query: str) -> bool:
     return page_is_relevant(page_text, query)
 
 
+def _source_bucket(hit: Any) -> str:
+    """把命中归到抓取桶：官方 / 学术 / 媒体 / 其它。
+
+    分桶的目的不是分类好看，而是**保证每类都有抓取名额**：
+    学术与档案类站点在「一手程度」排序里拿不到分，不分桶就会被官方文档挤光。
+
+    :param hit: 一条命中。
+    :return: 桶名。
+    """
+    url = (getattr(hit, "url", "") or "").lower()
+    domain = _domain_of(url)
+    if "arxiv.org" in domain or "github.com" in domain or domain.endswith((".edu", ".ac.cn")):
+        return "academic"
+    if any(
+        hint in f"{domain} {url}"
+        for hint in ("docs.", "official", "developer", "support.", "help.", "api.", "platform.")
+    ):
+        return "official"
+    if any(
+        hint in domain
+        for hint in (
+            "news",
+            "sina",
+            "sohu",
+            "163.com",
+            "zhihu",
+            "weixin",
+            "toutiao",
+            "csdn",
+            "baidu",
+            "douban",
+            "ifeng",
+            "cnr.cn",
+            "66wz",
+        )
+    ):
+        return "media"
+    return "other"
+
+
 def _rank_hits(hits: list[Any]) -> list[Any]:
     """按「一手程度」排序；同分时保留引擎原顺序（sorted 是稳定的）。"""
     return sorted(hits, key=lambda item: -_authority_score(item))
@@ -1331,7 +1374,7 @@ async def _stage_search(
             if is_foreign_page(hit.url, hit.title, run.topic):
                 dropped["foreign"] = dropped.get("foreign", 0) + 1
                 continue
-            reason = reject_reason(hit.url, hit.title, hit.snippet, query)
+            reason = reject_reason(hit.url, hit.title, hit.snippet, query, score=hit.score)
             if reason:
                 dropped[reason] = dropped.get(reason, 0) + 1
                 logger.info(
@@ -1406,17 +1449,39 @@ async def _stage_search(
     for url in fetched:
         picked.add(url)
     fetch_limit = min(_FETCH_LIMIT_MAX, max(_FETCH_LIMIT, len(queries) * 2))
-    while len(targets) < fetch_limit and any(by_query.values()):
-        for queue in list(by_query.values()):
-            if not queue:
+    # 抓取名额按来源类型分桶轮转：只按「像不像官方文档」排序，会把学术站与博物馆站
+    # 整个挤掉（实测睡眠剥夺题只抓到 9 页、且全是科普与新闻，判定 21 条候选全否）。
+    # 每类给保底名额，剩下的按分数补；类别按画像声明的资料类型映射。
+    buckets: dict[str, list[Any]] = {"official": [], "academic": [], "media": [], "other": []}
+    for hit, _query in ranked_pairs:
+        if hit.url in picked:
+            continue
+        buckets[_source_bucket(hit)].append(hit)
+    per_bucket = max(4, fetch_limit // 4)
+    taken: dict[str, int] = {name: 0 for name in buckets}
+    progressed = True
+    while len(targets) < fetch_limit and progressed:
+        progressed = False
+        for name, queue in buckets.items():
+            if not queue or taken[name] >= per_bucket or len(targets) >= fetch_limit:
                 continue
             hit = queue.pop(0)
+            taken[name] += 1
+            progressed = True
             if hit.url in picked:
                 continue
             picked.add(hit.url)
             targets.append(hit.url)
-            if len(targets) >= fetch_limit:
-                break
+    # 名额还有剩余就按分数补满（不再受单类保底限制）
+    if len(targets) < fetch_limit:
+        for queue in buckets.values():
+            for hit in queue:
+                if len(targets) >= fetch_limit:
+                    break
+                if hit.url in picked:
+                    continue
+                picked.add(hit.url)
+                targets.append(hit.url)
     fetched.update(await fetch_texts(targets))
 
     # 正文过短的用 DeepSeek Fetch 兜底：JS 渲染页自己只抓得到几百字

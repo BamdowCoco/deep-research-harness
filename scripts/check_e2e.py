@@ -24,7 +24,7 @@ from pathlib import Path
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.db.models import Evidence, Report, Run, RunStatus, Source
+from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
 from app.db.session import SessionLocal
 from app.services.runs import create_run, execute_run
 from app.worker.lease import renew
@@ -108,6 +108,19 @@ async def run_one(topic: str) -> dict:
 
     domains = sorted({source.domain for source in sources})
     covered = len({item.question for item in evidence if item.question})
+    # 补搜收益：这是用户特别关注的指标——补搜是否真启用、补进来多少条有效证据。
+    async with SessionLocal() as session:
+        ev_step = (
+            await session.execute(
+                select(RunStep).where(
+                    RunStep.run_id == run_id, RunStep.node == "evidence_judge"
+                )
+            )
+        ).scalar_one_or_none()
+    ev_out = (ev_step.output or {}) if ev_step else {}
+    supplemented = int(ev_out.get("supplemented", 0) or 0)
+    supplement_evidence = int(ev_out.get("new_evidence", 0) or 0)
+
     return {
         "topic": topic,
         "run_id": run_id,
@@ -120,6 +133,10 @@ async def run_one(topic: str) -> dict:
         "citations": len((report.citations or []) if report else []),
         "verified_ratio": report.verified_ratio if report else 0.0,
         "chars": len(report.markdown) if report else 0,
+        # 补搜：是否启用 / 补进的有效证据数 / 模型写词数
+        "supplemented": supplemented,
+        "supplement_evidence": supplement_evidence,
+        "model_queries": int(ev_out.get("model_queries", 0) or 0),
     }
 
 
@@ -172,6 +189,8 @@ async def main() -> None:
             f"  状态 {row['status']} | 来源 {row['sources']}（域名 {len(row['domains'])}）"
             f" | 证据 {row['evidence']} | 覆盖 {row['covered_questions']}/{row['questions']}"
             f" | 引用 {row['citations']} | 可核查 {row['verified_ratio']:.2f} | {row['chars']} 字"
+            f" | 补搜 {row['supplemented']} 次 → 有效证据 +{row['supplement_evidence']}"
+            f"（模型写词 {row['model_queries']}）"
         )
         print(f"  域名: {', '.join(row['domains'][:8])}")
 

@@ -254,19 +254,33 @@ def is_foreign_page(url: str, title: str, topic: str) -> bool:
     return bool(_NON_CJK_SCRIPT.search(title or ""))
 
 
-def reject_reason(url: str, title: str, snippet: str, query: str) -> str | None:
+#: 检索服务自带分达到该值就直接放行：让搜索引擎的质量判断取代我们的字面覆盖率。
+#: 实测覆盖率规则把学术页（标题不含查询词）大量误杀，丢弃率高达 56–68%。
+_SCORE_PASS = 1.3
+
+
+def reject_reason(
+    url: str, title: str, snippet: str, query: str, *, score: float | None = None
+) -> str | None:
     """判断一条搜索结果能不能进来源池。
 
     只据已拿到的字段判断（不发请求），所以能在抓正文之前把噪声挡掉。
+
+    判定顺序：查词页一律拒 → 有检索服务自评分且达标就放行 → 再用覆盖率兜底。
+    自评分综合了相关性、权威性与时效性，比我们按字面重合算的覆盖率可靠；
+    覆盖率只用于没有自评分的通道（如直连 Bing）。
 
     :param url: 命中链接。
     :param title: 命中标题。
     :param snippet: 命中摘要。
     :param query: 当初用来搜它的检索词。
+    :param score: 检索服务自带的质量分（0–3）；``None`` 表示该通道不提供。
     :return: 拒绝原因（``dictionary`` / ``off_topic``）；可接受时返回 ``None``。
     """
     if _DICT_URL.search(url or "") or _DICT_TITLE.search(title or ""):
         return "dictionary"
+    if score is not None and score >= _SCORE_PASS:
+        return None
     # 域名本身算页面信息：英文查询常常拿到被翻译过标题的官方页
     # （``openai.com`` 的 Business 定价页标题是中文），只比标题会把它判成跑题。
     # 把 host 计入比较后，「这个站就是 OpenAI」这种最可靠的信号不会丢。
