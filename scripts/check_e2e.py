@@ -1,4 +1,4 @@
-"""端到端抽检：固定 6 个课题各跑一遍，看真实检索下的报告质量与覆盖。
+﻿"""端到端抽检：固定 6 个课题各跑一遍，看真实检索下的报告质量与覆盖。
 
 为什么不用单题验收
     一个课题跑通不代表没问题：不同题目命中的来源质量、能否覆盖每个子问题差别很大。
@@ -189,7 +189,7 @@ async def main() -> None:
             f"  状态 {row['status']} | 来源 {row['sources']}（域名 {len(row['domains'])}）"
             f" | 证据 {row['evidence']} | 覆盖 {row['covered_questions']}/{row['questions']}"
             f" | 引用 {row['citations']} | 可核查 {row['verified_ratio']:.2f} | {row['chars']} 字"
-            f" | 补搜 {row['supplemented']} 次 → 有效证据 +{row['supplement_evidence']}"
+            f" | 补搜 {row['supplemented']} 次 → +{row['supplement_evidence']}"
             f"（模型写词 {row['model_queries']}）"
         )
         print(f"  域名: {', '.join(row['domains'][:8])}")

@@ -567,8 +567,8 @@ async def _supplement_gaps(
                   source = Source(
                       run_id=run.id,
                       url=hit.url,
-                      title=hit.title,
-                      domain=hit.domain,
+                      title=_clip(hit.title, 255),
+                      domain=_clip(hit.domain, 255),
                       text=texts.get(hit.url) or "",
                   )
                   session.add(source)
@@ -1181,6 +1181,20 @@ def _domain_of(url: str) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
+def _clip(text: str | None, limit: int) -> str:
+    """按字符数截断，保证写入 varchar 列时不溢出。
+
+    真实事故：学术库的标题超过 255 字符，插入 sources.title 抛 Data too long，
+    整个 session 回滚，整条运行作废（城堡、昆虫两题都栽在这里）。
+
+    :param text: 原始文本，``None`` 视为空串。
+    :param limit: 目标列的最大字符数。
+    :return: 截断后的文本。
+    """
+    value = text or ""
+    return value[:limit]
+
+
 def _authority_score(hit: Any) -> int:
     """给一条命中打「是否像一手资料」的分：越高越靠前。
 
@@ -1626,8 +1640,8 @@ async def _stage_search(
             Source(
                 run_id=run.id,
                 url=hit.url,
-                title=hit.title,
-                domain=hit.domain,
+                title=_clip(hit.title, 255),
+                domain=_clip(hit.domain, 255),
                 text=body or hit.snippet,
             )
         )
