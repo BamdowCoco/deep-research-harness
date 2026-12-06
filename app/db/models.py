@@ -1,4 +1,4 @@
-"""数据模型：运行、步骤、来源、证据、报告。
+﻿"""数据模型：运行、步骤、来源、证据、报告。
 
 设计要点：
 - ``runs`` 是业务真相，``run_steps`` 按 ``(run_id, seq)`` 唯一，支撑回放与断点；
@@ -112,6 +112,8 @@ class Source(Base):
     domain: Mapped[str] = mapped_column(String(255), default="")
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: 正文来源：body=抓到的正文，snippet=抓不到正文时退回的摘要。
+    text_source: Mapped[str] = mapped_column(String(16), default="body", server_default="body")
     fetched_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.now, server_default=func.now()
     )

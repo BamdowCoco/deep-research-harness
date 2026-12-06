@@ -1,4 +1,4 @@
-﻿"""抓取正文：检索只给摘要，报告要引用原文。
+"""抓取正文：检索只给摘要，报告要引用原文。
 
 职责
     - 给定若干 URL，取回 HTML 并用 trafilatura 抽正文；
@@ -95,13 +95,26 @@ async def fetch_html(url: str, *, timeout: float = _DEFAULT_TIMEOUT) -> str:
 
 
 async def fetch_texts(
-    urls: list[str], *, concurrency: int = 10, timeout: float = _DEFAULT_TIMEOUT
+    urls: list[str],
+    *,
+    concurrency: int = 10,
+    timeout: float = _DEFAULT_TIMEOUT,
+    budget: float | None = None,
+    host_timeout: float | None = None,
 ) -> dict[str, str]:
     """并发抓多页正文。
 
+    ``host_timeout`` 是**单页总时长上限**：``timeout`` 只约束一次读，慢速分块响应的
+    站点可以一直往外吐字节、永远不触发读超时（实测一个节点在抓取阶段跑了 808 秒、
+    只抓到 5 页，并因此被租约回收重跑）。按页卡总时长，慢站只会自己缺席。
+
+    ``budget`` 是整批墙钟上限：到点返回**已抓到的部分**，不让个别站点拖住整轮。
+
     :param urls: 目标地址列表（调用方负责去重与限量）。
     :param concurrency: 并发上限。
-    :param timeout: 单请求超时（秒）。
+    :param timeout: 单请求读超时（秒）。
+    :param budget: 整批墙钟上限（秒）；``None`` 表示不设。
+    :param host_timeout: 单页总时长上限（秒）；``None`` 表示不设。
     :return: ``url -> 正文``；抓不到的条目值为空串。
     """
     if not urls:
@@ -114,8 +127,28 @@ async def fetch_texts(
 
         async def worker(url: str) -> None:
             async with semaphore:
-                results[url] = await fetch_one(client, url)
+                if host_timeout is None:
+                    results[url] = await fetch_one(client, url)
+                    return
+                try:
+                    results[url] = await asyncio.wait_for(
+                        fetch_one(client, url), timeout=host_timeout
+                    )
+                except TimeoutError:
+                    logger.info("fetch.host_timeout", extra={"url": url})
+                    results[url] = ""
 
-        await asyncio.gather(*(worker(url) for url in urls))
+        tasks = [asyncio.create_task(worker(url)) for url in urls]
+        if budget is None:
+            await asyncio.gather(*tasks)
+        else:
+            _done, pending = await asyncio.wait(tasks, timeout=budget)
+            for task in pending:
+                task.cancel()
+            if pending:
+                logger.warning(
+                    "fetch.budget_exceeded",
+                    extra={"budget": budget, "pending": len(pending)},
+                )
 
     return results

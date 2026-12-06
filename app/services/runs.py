@@ -1,4 +1,4 @@
-"""运行用例：创建、执行、查询。
+﻿"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -44,6 +44,9 @@ logger = get_logger(__name__)
 #: 每次运行最多抓几篇正文。官方文档优先，扩到 10 篇以提高证据密度。
 #: 抓取上限：抓取是证据的唯一来源，10 页对 20+ 条查询明显不够（实测只抓到 7/11 页）。
 #: 按查询数放大，并设硬上限控制耗时。
+#: 整批抓取上限与单页上限：慢站只让自己缺席，不再拖死节点或触发租约回收。
+_FETCH_BUDGET_SECONDS = 180.0
+_FETCH_HOST_TIMEOUT_SECONDS = 8.0
 _FETCH_LIMIT = 10
 _FETCH_LIMIT_MAX = 30
 
@@ -1507,7 +1510,13 @@ async def _stage_search(
                     continue
                 picked.add(hit.url)
                 targets.append(hit.url)
-    fetched.update(await fetch_texts(targets))
+    fetched.update(
+        await fetch_texts(
+            targets,
+            budget=_FETCH_BUDGET_SECONDS,
+            host_timeout=_FETCH_HOST_TIMEOUT_SECONDS,
+        )
+    )
 
     # 正文过短的用 DeepSeek Fetch 兜底：JS 渲染页自己只抓得到几百字
     # （实测 platform.claude.com/pricing 仅 340 字），服务端渲染能拿全。
@@ -1566,11 +1575,10 @@ async def _stage_search(
     else:
         pending = [hit for hit, _query in pending]
 
-    # 抓到正文的来源足够时，丢掉「只有摘要」的：摘要页通常是转载，
-    # 放进证据池会把一手来源的引用位挤掉。不足 3 篇时才回退保留摘要。
-    full_text = [hit for hit in pending if fetched.get(hit.url)]
-    if len(full_text) >= 3:
-        pending = full_text
+    # 抓不到正文的页面不再直接丢弃：摘要本身也是信息（榜单名、价格、名次常在标题与摘要里）。
+    # 之前「正文不足 3 篇才回退保留摘要」，实测把睡眠题 15 页砍到 3 页、城堡砍到 6 页，
+    # 判定随即全否。现在一律保留，入库时用 text_source 标出是正文还是摘要，
+    # 由证据判定决定它够不够用——而不是在入口就把材料扔掉。
 
     # 模型重排：规则只按「实体词是否出现」粗筛，中文查询仍会漏进词典站一类噪声。
     # 结果按 URL 认领——重排看的是抓取前的那批候选，抓取后 pending 可能已被裁过。
@@ -1616,6 +1624,8 @@ async def _stage_search(
                 title=_clip(hit.title, 255),
                 domain=_clip(hit.domain, 255),
                 text=body or hit.snippet,
+                # 正文没抓到就用摘要，并标出来：后面统计与体检能区分「真读到正文」与「只看摘要」
+                text_source="body" if body else "snippet",
             )
         )
 
