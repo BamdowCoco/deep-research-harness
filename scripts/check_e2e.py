@@ -110,16 +110,24 @@ async def run_one(topic: str) -> dict:
     covered = len({item.question for item in evidence if item.question})
     # 补搜收益：这是用户特别关注的指标——补搜是否真启用、补进来多少条有效证据。
     async with SessionLocal() as session:
-        ev_step = (
+        steps = (
             await session.execute(
                 select(RunStep).where(
-                    RunStep.run_id == run_id, RunStep.node == "evidence_judge"
+                    RunStep.run_id == run_id,
+                    RunStep.node.in_(["evidence_judge", "search"]),
                 )
             )
-        ).scalar_one_or_none()
+        ).scalars().all()
+    ev_step = next((s for s in steps if s.node == "evidence_judge"), None)
+    search_step = next((s for s in steps if s.node == "search"), None)
     ev_out = (ev_step.output or {}) if ev_step else {}
+    search_out = (search_step.output or {}) if search_step else {}
     supplemented = int(ev_out.get("supplemented", 0) or 0)
     supplement_evidence = int(ev_out.get("new_evidence", 0) or 0)
+    # 检索阶段耗时与准入丢弃率：判断「检索策略被改坏」比看报告更快。
+    hits = int(search_out.get("hits", 0) or 0)
+    dropped_total = sum((search_out.get("dropped") or {}).values())
+    dropped_rate = round(dropped_total / hits, 3) if hits else 0.0
 
     return {
         "topic": topic,
@@ -137,6 +145,8 @@ async def run_one(topic: str) -> dict:
         "supplemented": supplemented,
         "supplement_evidence": supplement_evidence,
         "model_queries": int(ev_out.get("model_queries", 0) or 0),
+        "search_ms": int((search_step.latency_ms or 0) if search_step else 0),
+        "dropped_rate": dropped_rate,
     }
 
 

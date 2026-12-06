@@ -1,0 +1,123 @@
+{
+ "tag": "baseline",
+ "rounds": 3,
+ "records": [
+  {
+   "topic": "近两年数学领域的重要进展与开放问题",
+   "status": "completed",
+   "evidence": 17,
+   "covered": 4,
+   "questions": 5,
+   "citations": 16,
+   "verified": 1.0,
+   "search_s": 53.3,
+   "dropped": 0.393,
+   "supplemented": 4,
+   "supplement_evidence": 4
+  },
+  {
+   "topic": "近两年数学领域的重要进展与开放问题",
+   "status": "completed",
+   "evidence": 20,
+   "covered": 5,
+   "questions": 5,
+   "citations": 14,
+   "verified": 1.0,
+   "search_s": 57.4,
+   "dropped": 0.214,
+   "supplemented": 6,
+   "supplement_evidence": 4
+  },
+  {
+   "topic": "近两年数学领域的重要进展与开放问题",
+   "status": "completed",
+   "evidence": 23,
+   "covered": 5,
+   "questions": 5,
+   "citations": 20,
+   "verified": 1.0,
+   "search_s": 55.4,
+   "dropped": 0.174,
+   "supplemented": 2,
+   "supplement_evidence": 8
+  },
+  {
+   "topic": "睡眠不足对认知功能的实验证据与争议",
+   "status": "completed",
+   "evidence": 7,
+   "covered": 1,
+   "questions": 5,
+   "citations": 7,
+   "verified": 1.0,
+   "search_s": 46.0,
+   "dropped": 0.151,
+   "supplemented": 6,
+   "supplement_evidence": 0
+  },
+  {
+   "topic": "睡眠不足对认知功能的实验证据与争议",
+   "status": "completed",
+   "evidence": 8,
+   "covered": 4,
+   "questions": 5,
+   "citations": 8,
+   "verified": 1.0,
+   "search_s": 38.5,
+   "dropped": 0.237,
+   "supplemented": 6,
+   "supplement_evidence": 2
+  },
+  {
+   "topic": "睡眠不足对认知功能的实验证据与争议",
+   "status": "completed",
+   "evidence": 14,
+   "covered": 4,
+   "questions": 5,
+   "citations": 14,
+   "verified": 1.0,
+   "search_s": 59.1,
+   "dropped": 0.174,
+   "supplemented": 2,
+   "supplement_evidence": 0
+  },
+  {
+   "topic": "欧洲中世纪城堡的防御结构与生活条件",
+   "status": "completed",
+   "evidence": 15,
+   "covered": 4,
+   "questions": 5,
+   "citations": 10,
+   "verified": 1.0,
+   "search_s": 179.5,
+   "dropped": 0.721,
+   "supplemented": 6,
+   "supplement_evidence": 11
+  },
+  {
+   "topic": "欧洲中世纪城堡的防御结构与生活条件",
+   "status": "completed",
+   "evidence": 25,
+   "covered": 5,
+   "questions": 5,
+   "citations": 21,
+   "verified": 1.0,
+   "search_s": 55.6,
+   "dropped": 0.467,
+   "supplemented": 0,
+   "supplement_evidence": 0
+  },
+  {
+   "topic": "欧洲中世纪城堡的防御结构与生活条件",
+   "status": "cancelled",
+   "evidence": 0,
+   "covered": 0,
+   "questions": 5,
+   "citations": 0,
+   "verified": 0.0,
+   "search_s": 649.2,
+   "dropped": 0.664,
+   "supplemented": 0,
+   "supplement_evidence": 0
+  }
+ ]
+}

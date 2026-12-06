@@ -1,4 +1,4 @@
-"""来源重排：让模型判断候选网页是否值得当引用。
+﻿"""来源重排：让模型判断候选网页是否值得当引用。
 
 职责
     检索回来的页面里混着词典站、国学站、论坛水帖。规则只能按「英文实体词是否出现」粗筛，
@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -116,21 +117,25 @@ async def rerank_candidates(
     )
 
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(
-                f"{base_url.rstrip('/')}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "model": model,
-                    "temperature": 0,
-                    "messages": [
-                        {"role": "system", "content": "你只输出 JSON。"},
-                        {"role": "user", "content": prompt},
-                    ],
-                },
-            )
-            response.raise_for_status()
-            payload = response.json()
+        # 硬超时：httpx 的 timeout 只约束一次读，慢速分块响应能一直往外吐字节，
+        # 实测一次重排跑到了 595 秒（把整个 search 节点拖成 649 秒、用户取消也要等它）。
+        # 这里给整次调用套一个墙钟上限，到点直接放弃重排、退回规则排序。
+        async with asyncio.timeout(timeout):
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(
+                    f"{base_url.rstrip('/')}/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={
+                        "model": model,
+                        "temperature": 0,
+                        "messages": [
+                            {"role": "system", "content": "你只输出 JSON。"},
+                            {"role": "user", "content": prompt},
+                        ],
+                    },
+                )
+                response.raise_for_status()
+                payload = response.json()
         content = payload["choices"][0]["message"]["content"]
         usage = usage_from_payload(payload)
     except Exception as exc:  # noqa: BLE001 - 失败就让调用方保留规则结果
