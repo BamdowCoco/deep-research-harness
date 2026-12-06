@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { deleteRun, listRuns, statusLabel, statusTone, toRunRow } from "../api";
@@ -48,6 +48,22 @@ async function load(silent = false) {
 function shortTopic(topic: string): string {
   const text = topic || "";
   return text.length > 48 ? `${text.slice(0, 48)}…` : text;
+}
+
+/**
+ * 表格里的更新时间只显示「月-日 时:分」。
+ *
+ * 完整时间戳（2026/12/7 02:56:57）在窄屏下会把这一列撑破；
+ * 完整值放在 title 里，需要精确时间时悬停可看。
+ *
+ * @param value 后端返回的时间串
+ * @returns 短格式时间；解析不了就原样返回
+ */
+function shortTime(value: string): string {
+  const match = /^(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}:\d{2})/.exec(value || "");
+  if (!match) return value || "";
+  const [, , month, day, time] = match;
+  return `${month.padStart(2, "0")}-${day.padStart(2, "0")} ${time}`;
 }
 
 function setFilter(next: "all" | "active" | "done") {
@@ -223,7 +239,7 @@ function pct(used: number, max: number) {
             <div class="hint mono">{{ pct(r.costCents, r.maxCostCents) }}%</div>
           </td>
           <td class="num mono center">{{ "¥" }}{{ (r.costCents / 100).toFixed(2) }}</td>
-          <td class="hint">{{ r.updatedAt }}</td>
+          <td class="hint" :title="r.updatedAt">{{ shortTime(r.updatedAt) }}</td>
         </tr>
         <tr v-if="!loading && !visible.length">
           <td :colspan="selectMode ? 7 : 6" class="small" style="padding: 22px 14px; color: var(--muted)">
@@ -253,14 +269,16 @@ function pct(used: number, max: number) {
 .runs-table { table-layout: fixed; width: 100%; }
 /* id 行不换行：固定布局下它会顶出单元格、压到状态列上；截断即可 */
 .run-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.runs-table .col-status { width: 104px; }
+/* 列宽用百分比而不是固定像素：页面变窄时这些列一起缩，把宽度让给课题列。
+   固定像素会在窄屏下把课题列挤成一条竖线（实测折成 6 行）。 */
+.runs-table .col-status { width: 9%; }
 /* 窄且变化不大的列居中：状态、步数、预算、费用；课题与更新保持左对齐 */
 .runs-table th.center, .runs-table td.center { text-align: center; }
 .runs-table .bar { max-width: 112px; margin: 0 auto; }
-.runs-table .col-steps { width: 96px; }
-.runs-table .col-budget { width: 156px; }
-.runs-table .col-cost { width: 104px; }
-.runs-table .col-time { width: 168px; }
+.runs-table .col-steps { width: 8%; }
+.runs-table .col-budget { width: 13%; }
+.runs-table .col-cost { width: 9%; }
+.runs-table .col-time { width: 12%; }
 .topic-cell {
   font-weight: 500;
   word-break: break-word;
