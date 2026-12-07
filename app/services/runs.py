@@ -461,6 +461,10 @@ async def _supplement_gaps(
         "supplemented": 0,
         "new_sources": 0,
         "new_evidence": 0,
+        # 逐题归因：首轮各题证据数 + 补搜为各题补进的条数。聚合的 new_evidence
+        # 分不清「救活缺口题」还是「给够用的题锦上添花」，这两个字段能离线判：
+        # 首轮 <2 且补后 ≥2 即为救活（rescued）。
+        "first_round_evidence": {q: int(per_question.get(q, 0)) for q in questions},
     }
     if not gaps:
         return stats
@@ -549,9 +553,10 @@ async def _supplement_gaps(
             await session.flush()
             stats["new_sources"] += len(new_sources)
             stats["supplemented"] += 1
-            stats["new_evidence"] += await _extract_for_question(
-                session, run, question, new_sources, seen
-            )
+            added = await _extract_for_question(session, run, question, new_sources, seen)
+            stats["new_evidence"] += added
+            per_q = stats.setdefault("per_question_added", {})
+            per_q[question] = int(per_q.get(question, 0)) + added
             continue
 
         # 没有新 URL，但既有来源里可能只存了摘要：补抓正文后重新抽句
@@ -571,9 +576,10 @@ async def _supplement_gaps(
             await session.flush()
             stats["refetched"] = int(stats.get("refetched", 0)) + len(improved)
             stats["supplemented"] += 1
-            stats["new_evidence"] += await _extract_for_question(
-                session, run, question, improved, seen
-            )
+            added = await _extract_for_question(session, run, question, improved, seen)
+            stats["new_evidence"] += added
+            per_q = stats.setdefault("per_question_added", {})
+            per_q[question] = int(per_q.get(question, 0)) + added
 
     await session.commit()
     return stats
@@ -1240,9 +1246,10 @@ def _rank_hits(hits: list[Any]) -> list[Any]:
 
 
 #: 检索词并发度：既要把 HTTP 等待叠起来，又不能触发搜索引擎的限流。
-#: 实测（地铁题两轮）：22–26 条词、并发 6 时 search 段 103–117s，耗时随条数近线性；
-#: 提到 10 预期压到 60–70s。若复测出现限流（provider 报错或空结果），把这个值调回来。
-_SEARCH_CONCURRENCY = 10
+#: 对照实验（同一批 20 条查询）：并发 6 用 63.1s、并发 10 用 63.9s，没有差别；
+#: 3 条 gather ≈ 3× 单条耗时——检索服务对同一 key **排队串行**，并发闸不起作用。
+#: 提速的唯一杠杆是减查询条数（25 条 × ~4.5s ≈ 112s）。保持 6，避免无谓压服务端（D35）。
+_SEARCH_CONCURRENCY = 6
 
 #: 检索服务自带分低于此值直接丢（DeepSeek 搜索：≥1.5 为优质，1.2 以下多为二手站）。
 _MIN_SEARCH_SCORE = 1.2

@@ -1,4 +1,4 @@
-﻿"""端到端抽检：固定 6 个课题各跑一遍，看真实检索下的报告质量与覆盖。
+"""端到端抽检：固定 6 个课题各跑一遍，看真实检索下的报告质量与覆盖。
 
 为什么不用单题验收
     一个课题跑通不代表没问题：不同题目命中的来源质量、能否覆盖每个子问题差别很大。
@@ -11,6 +11,7 @@
 用法：
     uv run python scripts/check_e2e.py            # 跑全部 6 题
     uv run python scripts/check_e2e.py --limit 2  # 只跑前两题
+    uv run python scripts/check_e2e.py --set gapfill  # 补搜价值评估 12 题
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
 from app.db.session import SessionLocal
+from app.graph.coverage import select_answerable
 from app.services.runs import create_run, execute_run
 from app.worker.lease import renew
 
@@ -70,6 +72,28 @@ HOLDOUT = [
     "开源许可证的类型差异与商业使用限制",
 ]
 
+#: 补搜价值评估集（2026-12-07）：正对照（历史上补搜受益的类型）+ 负对照
+#: （历史上补搜零收益的类型）+ 画像多样化覆盖。判定规则与口径见
+#: docs/记录/补搜评估方案.md。只用于「补搜去留」评估，不做验收；
+#: 刻意避开 HOLDOUT 原题，保持留出集纯净。
+GAPFILL_EVAL = [
+    # 正对照：学术盘点 / 前端选型 / 民俗文化——历史同类题补搜 +17/+18/+6
+    "近两年数学领域的重要进展与开放问题",
+    "Web 前端框架当前的选型考量（React、Vue、Svelte）",
+    "潍坊风筝非物质文化遗产的传承现状与当代转化",
+    "中国木版年画的题材分类与地域风格差异",
+    # 负对照：方法学学术题（补搜救不回）与首轮应自足的行业影响题
+    "城市地铁网络扩张对通勤时间与沿线房价的影响",
+    "正念冥想干预注意力的实验证据与争议",
+    "大模型对互联网广告行业竞争格局的影响",
+    # 画像多样化：选型比价 / 规范梳理 / 政策解读 / 盘点清单 / 观念史
+    "Qdrant 与 Milvus 在百万级向量检索下的选型取舍",
+    "MCP 协议的消息结构与版本演进",
+    "欧盟人工智能法案分级监管条文要点与生效时间",
+    "2025 年中国网络流行语盘点",
+    "「天人合一」观念从先秦到宋明理学的演变",
+]
+
 OUT_DIR = Path(__file__).resolve().parent.parent / "evals" / "results"
 
 
@@ -107,7 +131,17 @@ async def run_one(topic: str) -> dict:
         ).scalars().all()
 
     domains = sorted({source.domain for source in sources})
-    covered = len({item.question for item in evidence if item.question})
+    # 覆盖口径与报告正文一致：≥2 条证据且最高相关度 ≥0.18 才算答上
+    # （直接调 writer 同款的 select_answerable）。旧口径按「有 ≥1 条证据」计数，
+    # 会把「有证据但没写进正文」的题算成覆盖——指标不能比报告乐观。
+    ev_stats: dict[str, tuple[int, float]] = {}
+    for item in evidence:
+        if not item.question:
+            continue
+        count, best = ev_stats.get(item.question, (0, 0.0))
+        ev_stats[item.question] = (count + 1, max(best, float(item.relevance or 0.0)))
+    answered, _dropped = select_answerable(sorted(ev_stats), ev_stats)
+    covered = len(answered)
     # 补搜收益：这是用户特别关注的指标——补搜是否真启用、补进来多少条有效证据。
     async with SessionLocal() as session:
         steps = (
@@ -124,6 +158,15 @@ async def run_one(topic: str) -> dict:
     search_out = (search_step.output or {}) if search_step else {}
     supplemented = int(ev_out.get("supplemented", 0) or 0)
     supplement_evidence = int(ev_out.get("new_evidence", 0) or 0)
+    # 补搜救活的题数：首轮 <2 条、补搜后 ≥2 条。聚合的 new_evidence 分不清
+    # 「救活」与「锦上添花」，这个数才是补搜去留评估的核心指标。
+    first_round = {str(k): int(v) for k, v in (ev_out.get("first_round_evidence") or {}).items()}
+    added_by_q = {str(k): int(v) for k, v in (ev_out.get("per_question_added") or {}).items()}
+    rescued = sum(
+        1
+        for q, before in first_round.items()
+        if before < 2 and before + int(added_by_q.get(q, 0)) >= 2
+    )
     # 检索阶段耗时与准入丢弃率：判断「检索策略被改坏」比看报告更快。
     hits = int(search_out.get("hits", 0) or 0)
     dropped_total = sum((search_out.get("dropped") or {}).values())
@@ -138,13 +181,15 @@ async def run_one(topic: str) -> dict:
         "domains": domains,
         "evidence": len(evidence),
         "covered_questions": covered,
+        "evidenced_questions": len(ev_stats),
         "citations": len((report.citations or []) if report else []),
         "verified_ratio": report.verified_ratio if report else 0.0,
         "chars": len(report.markdown) if report else 0,
-        # 补搜：是否启用 / 补进的有效证据数 / 模型写词数
+        # 补搜：是否启用 / 补进的有效证据数 / 模型写词数 / 救活的题数
         "supplemented": supplemented,
         "supplement_evidence": supplement_evidence,
         "model_queries": int(ev_out.get("model_queries", 0) or 0),
+        "rescued_by_supplement": rescued,
         "search_ms": int((search_step.latency_ms or 0) if search_step else 0),
         "dropped_rate": dropped_rate,
     }
@@ -155,15 +200,18 @@ async def main() -> None:
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument(
         "--set",
-        choices=["dev", "holdout", "both"],
+        choices=["dev", "holdout", "both", "gapfill"],
         default="dev",
-        help="dev=调参用的固定集；holdout=只看不调参的留出集；both=两套都跑",
+        help="dev=调参用的固定集；holdout=只看不调参的留出集；both=两套都跑；"
+        "gapfill=补搜价值评估 12 题（见 docs/记录/补搜评估方案.md）",
     )
     args = parser.parse_args()
     if args.set == "dev":
         chosen = TOPICS
     elif args.set == "holdout":
         chosen = HOLDOUT
+    elif args.set == "gapfill":
+        chosen = GAPFILL_EVAL
     else:
         chosen = TOPICS + HOLDOUT
     topics = chosen[: args.limit] if args.limit else chosen
@@ -200,7 +248,7 @@ async def main() -> None:
             f" | 证据 {row['evidence']} | 覆盖 {row['covered_questions']}/{row['questions']}"
             f" | 引用 {row['citations']} | 可核查 {row['verified_ratio']:.2f} | {row['chars']} 字"
             f" | 补搜 {row['supplemented']} 次 → +{row['supplement_evidence']}"
-            f"（模型写词 {row['model_queries']}）"
+            f"（模型写词 {row['model_queries']}，救活 {row['rescued_by_supplement']} 题）"
         )
         print(f"  域名: {', '.join(row['domains'][:8])}")
 
