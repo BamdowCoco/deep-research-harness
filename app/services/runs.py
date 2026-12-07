@@ -32,8 +32,7 @@ from app.graph.queries import (
     reject_reason,
 )
 from app.tools.benchmarks import curated_hits
-from app.tools.crawl import deep_links
-from app.tools.fetch import fetch_html, fetch_texts
+from app.tools.fetch import fetch_texts
 from app.tools.scholar import fetch_markdown, is_english_query, search_arxiv, search_github
 from app.tools.search import get_search_provider
 
@@ -1241,37 +1240,12 @@ def _rank_hits(hits: list[Any]) -> list[Any]:
 
 
 #: 检索词并发度：既要把 HTTP 等待叠起来，又不能触发搜索引擎的限流。
-#: 实测 8 条并发 3.6s、单条 0.9s，所以瓶颈是「条数 × 单条延迟」；6 是限流风险与速度的折中。
-_SEARCH_CONCURRENCY = 6
-
-#: 深页跟进：最多跟进几个首页、每站最多几条子页。
-_DEEP_SITES = 4
-_DEEP_PER_SITE = 2
+#: 实测（地铁题两轮）：22–26 条词、并发 6 时 search 段 103–117s，耗时随条数近线性；
+#: 提到 10 预期压到 60–70s。若复测出现限流（provider 报错或空结果），把这个值调回来。
+_SEARCH_CONCURRENCY = 10
 
 #: 检索服务自带分低于此值直接丢（DeepSeek 搜索：≥1.5 为优质，1.2 以下多为二手站）。
 _MIN_SEARCH_SCORE = 1.2
-
-
-def _is_shallow(url: str) -> bool:
-    """这条 URL 是不是「站点首页 / 栏目首页」——这类页面通常只有导航与口号。
-
-    :param url: 命中地址。
-    :return: 路径为空或过短时返回 True。
-    """
-    path = urlparse(url).path.strip("/")
-    return len(path) <= 3
-
-
-def _hit_from_url(url: str) -> Any:
-    """把跟出来的深页地址包成统一命中结构（标题先取路径末段）。
-
-    :param url: 子页地址。
-    :return: :class:`app.tools.search.SearchHit`。
-    """
-    from app.tools.search import SearchHit
-
-    slug = urlparse(url).path.strip("/").split("/")[-1].replace("-", " ").replace("_", " ")
-    return SearchHit(title=slug or url, url=url, snippet="")
 
 
 async def _cancel_watch(run_id: str, task: asyncio.Task[Any]) -> None:
@@ -1330,7 +1304,7 @@ async def _stage_search(
     channels: dict[str, int] = {}
 
     # 检索词之间互不依赖，必须并发：串行时每题 20 条词、每条 1–3 秒，光就是 30–60 秒。
-    # 并发度压到 4，既能把等待叠起来，又不至于被搜索引擎当成爬虫限流。
+    # 并发度取值见 _SEARCH_CONCURRENCY；闸内的 arxiv/GitHub 调用已并行化，占位更紧凑。
     gate = asyncio.Semaphore(_SEARCH_CONCURRENCY)
 
     async def _hits_for(query: str) -> tuple[str, list[Any], dict[str, int]]:
@@ -1343,9 +1317,12 @@ async def _stage_search(
                 # 官方文档与定价页是**网页**（openai.com/api/pricing 这类），
                 # 只发给 arxiv/GitHub 永远拿不到——这正是之前英文词一条网页都没有的原因。
                 hits = list(web)
-                papers = await search_arxiv(query, limit=3)
+                # arxiv 与 GitHub 互不依赖，并行发：此前串行让英文词的闸内占位翻倍，
+                # 是 search 段过百秒的主因之一（两者都吞异常返回 []，gather 安全）。
+                papers, repos = await asyncio.gather(
+                    search_arxiv(query, limit=3), search_github(query, limit=2)
+                )
                 counts["arxiv"] = len(papers)
-                repos = await search_github(query, limit=2)
                 counts["github"] = len(repos)
                 hits += papers + repos
                 return query, hits, counts
@@ -1499,37 +1476,10 @@ async def _stage_search(
     fetched_ok = sum(1 for text in fetched.values() if text)
     phase_ms["fetch"] = int((time.perf_counter() - t0) * 1000) - phase_ms["search"]
 
-    # 深页跟进：搜索结果常落在站点首页，首页只有营销口号；架构、定价、基准都在子页。
-    # 只对「首页且已抓到」的命中做一层跟进入口，每站最多两条，避免把预算花在爬站上。
-    deep_stats: dict[str, int] = {"sites": 0, "followed": 0, "added": 0}
-    shallow = [
-        (hit, query)
-        for hit, query in pending
-        if hit.url in fetched and _authority_score(hit) >= 2
-    ][:_DEEP_SITES]
-    if shallow:
-        deep_stats["sites"] = len(shallow)
-        pages = await asyncio.gather(*(fetch_html(hit.url) for hit, _query in shallow))
-        extra: list[tuple[Any, str]] = []
-        for (hit, query), page in zip(shallow, pages, strict=True):
-            for url in deep_links(hit.url, page, limit=_DEEP_PER_SITE):
-                if url in seen:
-                    continue
-                seen.add(url)
-                deep_stats["followed"] += 1
-                extra.append((_hit_from_url(url), query))
-        if extra:
-            # 深跟进也要限时：timeout 只约束单次读，慢速分块响应能无限拖——
-            # 与主抓取同口径，整批 180s、单页 8s（D33）。
-            deep_texts = await fetch_texts(
-                [hit.url for hit, _query in extra],
-                budget=_FETCH_BUDGET_SECONDS,
-                host_timeout=_FETCH_HOST_TIMEOUT_SECONDS,
-            )
-            fetched.update(deep_texts)
-            pending.extend(extra)
-            deep_stats["added"] = sum(1 for hit, _q in extra if deep_texts.get(hit.url))
-            fetched_ok += deep_stats["added"]
+    # 这里曾有「深页跟进」（D34 删除）：对落在站点首页的高分命中重抓首页、跟 1–2 条
+    # 站内深链。三次真实运行 followed/added 全为 0——检索词带上资料类型限定词后
+    # （D25/D31），命中已直接落在内容页，「结果停在首页」的前提不成立了，
+    # 每次运行白花约 15 秒重抓首页。
 
     # 正文与检索词毫不相干就丢掉：搜索引擎偶尔会返回「汉语国学」「查古诗」这类噪声页，
     # 它们会把证据位挤掉。用二元组重合度做一次粗筛，阈值压得很低，只挡明显无关的。
@@ -1580,11 +1530,10 @@ async def _stage_search(
             "fetched": fetched_ok,
             "fetch_targets": len(targets),
             "site_pass": site_pass,
-            "deep": deep_stats,
             # 分阶段耗时：search 慢到底是网络慢、抓取慢，还是收尾慢，一眼能看出来
             "phase_ms": {
                 **phase_ms,
-                # 检索与抓取之外的余量：深抓兜底、排序、入库（LLM 重排已删，D29）
+                # 检索与抓取之外的余量：相关性粗筛、排序、入库（重排 D29、深页跟进 D34 均已删）
                 "other": int((time.perf_counter() - t0) * 1000)
                 - phase_ms["search"]
                 - phase_ms.get("fetch", 0),
