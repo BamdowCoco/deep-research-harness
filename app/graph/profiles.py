@@ -1,4 +1,4 @@
-"""研究画像：先判断「这是哪类课题」，再决定怎么拆、找什么资料、怎么写。
+﻿"""研究画像：先判断「这是哪类课题」，再决定怎么拆、找什么资料、怎么写。
 
 为什么要有这一步
     之前的流水线只有一个隐含画像——「选型比价」。于是「AI 对互联网行业的影响」
@@ -60,6 +60,8 @@ class ResearchProfile:
     #: 针对「hint 本身太泛」的预设——如「行业影响」靠一个「影响」就能命中，
     #: 实测把地铁通勤课题分成了 AI 行业口径；没有行业语境就不该用它。
     requires: tuple[str, ...] = field(default_factory=tuple)
+    #: 课题出现这些词时该预设不适用（如「历史演进」不接「概念/术语」类课题）。
+    excludes: tuple[str, ...] = field(default_factory=tuple)
 
 
 #: 预设画像。命中 hints 时直接采用；未命中时由模型现场生成（见 profile_agent）。
@@ -147,6 +149,11 @@ PRESETS: tuple[ResearchProfile, ...] = (
         report_shape="结论 + 时间线表 + 分期叙述",
         acceptance="每个分期要有断代依据；不得把不同地域的事混成一条线",
         hints=("历史", "演变", "更迭", "起源", "发展史", "进化史", "断代"),
+        # 「历史演进」只接有断代/分期可依据的课题：必须出现时间锚点，
+        # 且谈的是概念/术语/定义时直接出局（那类要找教材、综述与学术争论，
+        # 不是朝代与考古——实测「过拟合概念的起源与演变」被这条预设接走后覆盖 1/5）。
+        requires=("史", "朝", "代", "时期", "世纪", "古代", "近代", "年代", "考古", "断代"),
+        excludes=("概念", "术语", "定义", "理论", "思想", "学派", "含义"),
     ),
     ResearchProfile(
         archetype="影响分析",
@@ -181,11 +188,15 @@ _MIN_WEAK_ONLY_SCORE = 2
 
 
 def classify(topic: str) -> ResearchProfile | None:
-    """按关键词判断课题属于哪类画像（双防线：领域门槛 + 弱词最低分）。
+    """按关键词判断课题属于哪类画像（三道防线）。
 
-    防线一：预设声明了 ``requires`` 时，课题至少含一个门槛词才参与打分；
-    防线二：命中词全部落在 :data:`WEAK_HINTS` 且总分不足 ``_MIN_WEAK_ONLY_SCORE``
-    时不算胜出。两道防线都拦下时返回 ``None``，由模型现场生成专属画像。
+    防线一（必须包含）：预设声明了 ``requires`` 时，课题至少含一个门槛词才参与打分。
+    防线二（不得包含）：预设声明了 ``excludes`` 时，课题命中任一排除词就直接出局——
+    「概念/术语/定义」这类课题谈的是含义演变，不该被「历史演进」（断代、朝代）接走。
+    防线三（弱词最低分）：命中词全部落在 :data:`WEAK_HINTS` 且总分不足
+    ``_MIN_WEAK_ONLY_SCORE`` 时不算胜出。
+
+    三道防线都拦下时返回 ``None``，由模型现场生成专属画像。
     并列时保留 PRESETS 里靠前的预设（与原行为一致）。
 
     :param topic: 研究课题。
@@ -195,6 +206,8 @@ def classify(topic: str) -> ResearchProfile | None:
     best: tuple[int, ResearchProfile] | None = None
     for profile in PRESETS:
         if profile.requires and not any(word.lower() in lowered for word in profile.requires):
+            continue
+        if profile.excludes and any(word.lower() in lowered for word in profile.excludes):
             continue
         hits = [hint for hint in profile.hints if hint.lower() in lowered]
         score = len(hits)

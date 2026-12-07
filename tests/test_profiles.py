@@ -30,10 +30,11 @@ def test_single_strong_hint_still_wins() -> None:
     assert hit is not None and hit.archetype == "盘点清单"
 
 
-def test_only_industry_impact_has_domain_gate() -> None:
-    # 目前只有「行业影响」声明了领域门槛；新增门槛预设时请有意识地更新本断言
-    gated = [p.archetype for p in PRESETS if p.requires]
-    assert gated == ["行业影响"]
+def test_requires_gates_are_declared_explicitly() -> None:
+    # 声明了 requires 的预设必须逐个点名：新增门槛时要有意识地更新本测试，
+    # 免得哪天悄悄给某个预设加门槛，把合法课题挡在门外。
+    gated = sorted(p.archetype for p in PRESETS if p.requires)
+    assert gated == sorted(["行业影响", "历史演进"])
 
 
 def test_keyword_profile_falls_back_to_generic() -> None:
@@ -48,3 +49,21 @@ def test_listing_and_review_presets_lead_with_entities() -> None:
     by_name = {p.archetype: p for p in PRESETS}
     assert by_name["盘点清单"].dimensions[0] == "代表性条目与出处"
     assert by_name["评测综述"].dimensions[0] == "公开结果"
+
+def test_concept_history_is_not_history_evolution() -> None:
+    # 「过拟合概念的起源与定义演变」被「历史演进」接走后覆盖只有 1/5：
+    # 概念史要找教材、综述与学术争论，不是朝代与考古。excludes 里含「概念/定义」即出局。
+    assert classify("“过拟合”概念的起源、定义演变与不同场景下的内涵区别") is None
+
+
+def test_history_preset_requires_time_anchor() -> None:
+    # 必须有时间锚点（史/朝/代/世纪…）才走「历史演进」；
+    # 「蒙太奇剪辑手法的起源与演变」没有锚点，交给模型现场生成更合适。
+    assert classify("蒙太奇剪辑手法的起源、分类与电影应用演变") is None
+    assert classify("中国服装更迭史：分期、转折与地域差异") is not None
+    assert classify("中国服装更迭史：分期、转折与地域差异").archetype == "历史演进"
+
+
+def test_history_preset_declares_excludes() -> None:
+    by_name = {p.archetype: p for p in PRESETS}
+    assert by_name["历史演进"].excludes, "历史演进必须声明排除词，否则概念史会被接走"
