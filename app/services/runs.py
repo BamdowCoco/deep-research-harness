@@ -1,4 +1,4 @@
-﻿"""运行用例：创建、执行、查询。
+"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -1495,23 +1495,35 @@ async def _stage_search(
 
     n_questions = max(1, len(question_queries or []))
     quota = max(3, fetch_limit // n_questions)
-    # 第一轮：每题按自己的排序取 quota 个，且题内也做来源类型轮转，
-    # 避免一题的名额被同一类站点（比如全新闻）占满。
+    # 第一轮：每题按**自己的分数顺序**取 quota 个；
+    # 来源类型只做上限约束（同类最多占六成），不再优先于分数——
+    # 上一版按桶轮流取，等于把「官方站」排到分数前面，题内高分页被桶序挤掉。
+    bucket_cap = max(2, quota * 3 // 5)
     for _index, hits in per_question_hits.items():
-        inner: dict[str, list[Any]] = {"official": [], "academic": [], "media": [], "other": []}
+        counts: dict[str, int] = {"official": 0, "academic": 0, "media": 0, "other": 0}
+        taken = 0
         for hit in hits:
-            if hit.url not in picked:
-                inner[_source_bucket(hit)].append(hit)
-        ordered: list[Any] = []
-        while any(inner.values()) and len(ordered) < quota:
-            for name in inner:
-                if inner[name] and len(ordered) < quota:
-                    ordered.append(inner[name].pop(0))
-        for hit in ordered:
-            if hit.url in picked or len(targets) >= fetch_limit:
+            if taken >= quota or len(targets) >= fetch_limit:
+                break
+            bucket = _source_bucket(hit)
+            if counts[bucket] >= bucket_cap:
                 continue
+            if hit.url in picked:
+                continue
+            counts[bucket] += 1
+            taken += 1
             picked.add(hit.url)
             targets.append(hit.url)
+        # 该题候选不足（或全被桶上限挡住）时放宽上限，把名额用满
+        if taken < quota:
+            for hit in hits:
+                if taken >= quota or len(targets) >= fetch_limit:
+                    break
+                if hit.url in picked:
+                    continue
+                taken += 1
+                picked.add(hit.url)
+                targets.append(hit.url)
     # 第二轮：还有剩余名额就按全局分数补满（题少的题让位给题多的）
     if len(targets) < fetch_limit:
         for hit, _query in ranked_pairs:
