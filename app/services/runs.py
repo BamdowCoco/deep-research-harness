@@ -1100,13 +1100,20 @@ async def _stage_profile(
 
 
 async def _stage_planner(
-    session: AsyncSession, run: Run, llm: tuple[str, str, str] | None
+    session: AsyncSession,
+    run: Run,
+    llm: tuple[str, str, str] | None,
+    *,
+    plan_override: list[dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[str], str]:
     """节点：拆题，并记账 token 与费用。
 
     :param session: 数据库会话。
     :param run: 当前运行。
     :param llm: 模型配置；``None`` 表示走规则拆题（调试模式或未配置）。
+    :param plan_override: 回放模式：直接用给定的拆题结果，不调模型。
+        用于「冻结拆题、只 A/B 检索/取证/写作」的实验——拆题是随机的，
+        每次换题就没法归因覆盖变化。
     :return: ``(问题原句列表, 检索词列表, 收窄后的课题名)``——原句给读者看，短词拿去搜；
         课题名为空串时沿用用户输入的课题。
     """
@@ -1120,7 +1127,12 @@ async def _stage_planner(
         profile, profile_usage = await _stage_profile(session, run, llm)
     step = await _start_step(session, run, "planner")
     t0 = time.perf_counter()
-    plan, usage = await plan_questions(run.topic, llm, profile_brief=brief(profile))
+    if plan_override is not None:
+        # 回放：拆题结果直接来自指定运行，不调模型、不计 token
+        plan = [dict(item) for item in plan_override]
+        usage = LlmUsage()
+    else:
+        plan, usage = await plan_questions(run.topic, llm, profile_brief=brief(profile))
     # 行业影响/趋势预测画像：价格与规格题最多留一条（确定性过滤，理由见
     # planner.trim_pricing_questions）。门控曾按课题正则 is_industry_topic 判，
     # 「影响」二字让地铁等民生课题也命中、合法的「居住成本」题被误删（D32）。
@@ -1150,6 +1162,8 @@ async def _stage_planner(
         output={
             "questions": questions,
             "queries": queries,
+            # 每题对应的检索词：检索阶段按题分配抓取名额、回放模式重建 plan 都要用它
+            "question_queries": [list(item.get("queries") or []) for item in plan],
             "title": title,
             "original_topic": original_topic,
             "profile": profile.archetype,
@@ -1326,6 +1340,50 @@ async def _cancel_watch(run_id: str, task: asyncio.Task[Any]) -> None:
             return
 
 
+def _per_question_stats(
+    plan: list[dict[str, Any]],
+    pending: list[tuple[Any, str]],
+    targets: list[str],
+    fetched: dict[str, str],
+) -> list[dict[str, Any]]:
+    """把「命中 / 进抓取 / 有正文」按题拆开统计。
+
+    没有这组数，只能看到总量，判不了某题是「没搜到」「抢不到抓取名额」
+    还是「抓到了却没正文」——这三种情况的修法完全不同。
+
+    :param plan: 每题 ``{question, queries}``。
+    :param pending: ``[(hit, 命中它的检索词)]``。
+    :param targets: 实际要抓的 URL。
+    :param fetched: ``url -> 正文``。
+    :return: 每题一条统计。
+    """
+    owner: dict[str, int] = {}
+    for index, item in enumerate(plan):
+        for query in item.get("queries") or []:
+            owner[str(query)] = index
+    stats = [
+        {"question": str(item.get("question") or "")[:40], "hits": 0, "targets": 0, "body": 0}
+        for item in plan
+    ]
+    url_owner: dict[str, int] = {}
+    for hit, query in pending:
+        index = owner.get(query)
+        if index is None:
+            continue
+        stats[index]["hits"] += 1
+        url_owner.setdefault(hit.url, index)
+    for url in targets:
+        index = url_owner.get(url)
+        if index is not None:
+            stats[index]["targets"] += 1
+    for url, text in fetched.items():
+        if text:
+            index = url_owner.get(url)
+            if index is not None:
+                stats[index]["body"] += 1
+    return stats
+
+
 async def _stage_search(
     session: AsyncSession,
     run: Run,
@@ -1353,6 +1411,24 @@ async def _stage_search(
         {"论文", "代码仓", "学术综述"}
         & set(profile_from_output(profile_out, run.topic).source_types)
     )
+    # 「每题给了哪些检索词」：planner 输出里存了 question_queries；老运行没有这个
+    # 字段时退回平均切分，至少能给出近似归属（用于 per_question 统计与回放）。
+    planner_out = await _step_output(session, run.id, "planner") or {}
+    planner_questions = [str(q) for q in planner_out.get("questions") or []]
+    per_question_queries = [list(qs) for qs in planner_out.get("question_queries") or []]
+    if not per_question_queries and planner_questions:
+        size = max(1, len(queries) // max(1, len(planner_questions)))
+        per_question_queries = [
+            queries[index * size:(index + 1) * size]
+            for index in range(len(planner_questions))
+        ]
+    planner_plan = [
+        {
+            "question": question,
+            "queries": (per_question_queries[index] if index < len(per_question_queries) else []),
+        }
+        for index, question in enumerate(planner_questions)
+    ]
     t0 = time.perf_counter()
     seen: set[str] = {s.url for s in await get_run_sources(session, run.id)}
     before = len(seen)
@@ -1558,6 +1634,11 @@ async def _stage_search(
     else:
         pending = [hit for hit, _query in pending]
 
+    # 统计要用的 (hit, query) 配对：上面 pending 可能已被转成纯 hit 列表，
+    # 丢了 query，按题归属就无从算起（上一版就在这里解包 SearchHit 报错，
+    # 四题接连 failed：cannot unpack non-iterable SearchHit object）。
+    pending_pairs = list(ranked_pairs)
+
     # 抓不到正文的页面不再直接丢弃：摘要本身也是信息（榜单名、价格、名次常在标题与摘要里）。
     # 之前「正文不足 3 篇才回退保留摘要」，实测把睡眠题 15 页砍到 3 页、城堡砍到 6 页，
     # 判定随即全否。现在一律保留，入库时用 text_source 标出是正文还是摘要，
@@ -1590,6 +1671,9 @@ async def _stage_search(
             "channels": channels,
             "fetched": fetched_ok,
             "fetch_targets": len(targets),
+            # 每题在检索/抓取/正文三个环节各拿到多少——区分「没搜到」「抓取没名额」
+            # 「抓到了但没正文」，否则只能看到总量、无法定位哪一题被饿死。
+            "per_question": _per_question_stats(planner_plan, pending_pairs, targets, fetched),
             "site_pass": site_pass,
             # 分阶段耗时：search 慢到底是网络慢、抓取慢，还是收尾慢，一眼能看出来
             "phase_ms": {
@@ -1689,7 +1773,12 @@ async def _stage_verifier(session: AsyncSession, run: Run) -> None:
     )
 
 
-async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
+async def execute_run(
+    session: AsyncSession,
+    run: Run,
+    *,
+    replay_plan: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """执行主链路：拆题 → 检索 → 证据判定 → 写报告 → 校验 → （可选）审批 + 沙箱。
 
     可续跑：每个节点先看 ``run_steps`` 里有没有它的成功记录，有就跳过并复用输出。
@@ -1721,7 +1810,9 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         # 续跑：已经成功过的节点直接跳过，并复用它的输出当下游输入。
         planner_out = await _step_output(session, run.id, "planner")
         if planner_out is None:
-            questions, queries, title = await _stage_planner(session, run, llm)
+            questions, queries, title = await _stage_planner(
+                session, run, llm, plan_override=replay_plan
+            )
         else:
             questions = [str(q) for q in planner_out.get("questions") or []]
             queries = [str(q) for q in planner_out.get("queries") or []] or questions

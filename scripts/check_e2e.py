@@ -97,8 +97,14 @@ GAPFILL_EVAL = [
 OUT_DIR = Path(__file__).resolve().parent.parent / "evals" / "results"
 
 
-async def run_one(topic: str) -> dict:
-    """跑一个课题，返回统计。"""
+async def run_one(topic: str, plan_override: list[dict] | None = None) -> dict:
+    """跑一个课题，返回统计。
+
+    :param topic: 研究课题。
+    :param plan_override: 回放模式：直接复用给定拆题结果，不调模型拆题。
+        拆题是随机的，同一课题每次题目都不同，因此「冻结拆题」是做检索/取证
+        类 A/B 的前提——否则覆盖变化分不清是改动效果还是换了题。
+    """
     async with SessionLocal() as session:
         run = await create_run(session, topic=topic)
         run_id = run.id
@@ -114,7 +120,7 @@ async def run_one(topic: str) -> dict:
         lease_seconds = get_settings().worker_lease_seconds
         heartbeat = asyncio.create_task(_renew_loop(run_id, lease_seconds))
         try:
-            want = await execute_run(session, run)
+            want = await execute_run(session, run, replay_plan=plan_override)
         finally:
             heartbeat.cancel()
 
@@ -195,6 +201,53 @@ async def run_one(topic: str) -> dict:
     }
 
 
+async def replay_once(source_run_id: str) -> None:
+    """用某个历史运行的拆题结果重跑一遍（不重新拆题）。
+
+    :param source_run_id: 提供 planner 输出的运行 ID。
+    """
+    async with SessionLocal() as session:
+        source = (await session.execute(select(Run).where(Run.id == source_run_id))).scalar_one()
+        step = (
+            await session.execute(
+                select(RunStep).where(
+                    RunStep.run_id == source_run_id, RunStep.node == "planner"
+                )
+            )
+        ).scalar_one_or_none()
+    output = (step.output or {}) if step else {}
+    questions = [str(q) for q in output.get("questions") or []]
+    per_question = [list(qs) for qs in output.get("question_queries") or []]
+    flattened = [str(q) for q in output.get("queries") or []]
+    if not per_question and questions:
+        size = max(1, len(flattened) // max(1, len(questions)))
+        per_question = [flattened[i * size:(i + 1) * size] for i in range(len(questions))]
+    plan = [
+        {"question": question, "queries": per_question[i] if i < len(per_question) else []}
+        for i, question in enumerate(questions)
+    ]
+    if not plan:
+        print(f"该运行没有可复用的拆题输出：{source_run_id}")
+        return
+    print(f"回放 {source_run_id} 的拆题：{len(plan)} 题")
+    for index, item in enumerate(plan, 1):
+        print(f"  Q{index}: {item['question'][:50]}")
+
+    row = await run_one(source.topic, plan)
+    print(
+        f"  状态 {row['status']} | 证据 {row['evidence']} | 覆盖 "
+        f"{row['covered_questions']}/{row['questions']} | 补搜 {row['supplemented']} 次 "
+        f"+{row['supplement_evidence']} | 检索 {row['search_ms'] / 1000:.0f}s"
+    )
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    path = OUT_DIR / f"replay-{source_run_id[:8]}-{datetime.now():%Y%m%d-%H%M%S}.json"
+    path.write_text(
+        json.dumps({"source": source_run_id, "rows": [row]}, ensure_ascii=False, indent=1),
+        encoding="utf-8",
+    )
+    print(f"已写入 {path}")
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(description="端到端抽检")
     parser.add_argument("--limit", type=int, default=0)
@@ -205,7 +258,18 @@ async def main() -> None:
         help="dev=调参用的固定集；holdout=只看不调参的留出集；both=两套都跑；"
         "gapfill=补搜价值评估 12 题（见 docs/记录/补搜评估方案.md）",
     )
+    parser.add_argument(
+        "--replay-plan",
+        default="",
+        metavar="RUN_ID",
+        help="回放模式：复用该运行的拆题结果，只跑检索→取证→写作。"
+        "拆题随机，冻结它才能干净地 A/B 检索类改动。",
+    )
     args = parser.parse_args()
+
+    if args.replay_plan:
+        await replay_once(args.replay_plan)
+        return
     if args.set == "dev":
         chosen = TOPICS
     elif args.set == "holdout":
