@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { getReport, getRun, type ReportDto } from "../api";
@@ -317,6 +317,12 @@ const rendered = computed(() => {
   .grid.two.report-page { grid-template-columns: minmax(0, 1fr) 400px; }
 }
 
+/* 窄屏：报告与来源栏并排会把正文挤到 330px 左右，表格必然折行；
+   1240 以下改为上下堆叠，正文拿回整行宽度 */
+@media (max-width: 1240px) {
+  .grid.two.report-page { grid-template-columns: minmax(0, 1fr); }
+}
+
 .report h2 {
   font-size: 21px; line-height: 1.35; margin: 0 0 6px; letter-spacing: -0.01em;
 }
@@ -337,10 +343,12 @@ const rendered = computed(() => {
 /* 表格可能 4 列以上：容器窄时允许横向滚动，不能把「依据」列裁掉——
    读者看不到引用列，就等于这张表没有出处。 */
 /* 表格与正文同字号、同宽：字号 12.5 → 14px，铺满卡片；列多时保持横向滚动 */`n/* 表格容器负责横向滚动；表格本身铺满卡片宽度 */
-.table-wrap { width: 100%; overflow-x: auto; margin: 12px 0 16px; }
-.report table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.7; }
-.report th, .report td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; white-space: normal; }
-.report th { background: #f2f4fb; font-weight: 600; white-space: nowrap; }
+/* 表格不横向滚动：窄屏时靠固定布局 + 单元格换行自适应，保证一屏看完 */
+.table-wrap { width: 100%; margin: 12px 0 16px; }
+.report table { width: 100%; table-layout: auto; border-collapse: collapse; font-size: 14px; line-height: 1.7; }
+.report th, .report td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+/* 表头也允许换行：nowrap 会把窄屏下的列顶宽，逼出横向滚动 */
+.report th { background: #f2f4fb; font-weight: 600; white-space: normal; }
 .report tbody tr:nth-child(even) td { background: #fafbff; }
 /* 重点：荧光笔效果比纯加粗更容易扫到 */
 .report strong, .report b {
@@ -383,3 +391,4 @@ const rendered = computed(() => {
 .report a.src { color: var(--indigo); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .report a.src:hover { color: var(--ink); }
 </style>
+
