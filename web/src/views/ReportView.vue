@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { getReport, getRun, type ReportDto } from "../api";
@@ -354,8 +354,9 @@ const rendered = computed(() => {
 }
 .report-page .source-list a:hover { text-decoration: underline; }
 
-/* 正文行宽：全宽排下来一行 50+ 字，中文阅读很累；限到约 42em（≈42 个汉字） */
-.report p, .report li { max-width: 42em; }
+/* 正文宽度：直接用卡片宽度铺满（方案 B）。
+   试过限宽居中（46em）与限宽左对齐（54em）：宽屏下两侧留白太多，观感空；
+   用户选择铺满，行长约 55–60 字，靠 1.75 行高与段间距缓解阅读疲劳。 */
 /* 行内代码：报告里出现 `take_gil`、`site:` 这类片段，用等宽底衬区分 */
 .report code {
   font: 0.95em/1.5 var(--mono);
