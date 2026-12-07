@@ -57,6 +57,9 @@ PROMPT = """你是资深研究助理，请根据给定资料写一份中文研�
   这张表就没有信息量，改写成一句话（「四个模型均为 1M」）。
 - **表格不要放「依据 / 出处 / 来源 / 引用」这类列**：引用编号写在表格前后的句子里，
   或写在首列的对象名旁边。表格只放事实本身。
+- **每一列都必须有证据填得满**：某列大多数格子只能写「未载 / 不详 / 未知」时，
+  说明这列不该存在——直接删掉这一列，不要用它占位。宁可少一列，也不要交一张
+  一半是空白的表（实测模型给「术语演变」建了「年代」列，五行全是「未载」）。
 - 一张表最多 5 行；超过说明该拆成两段文字。
 
 写作约束：
@@ -115,9 +118,11 @@ def renumber_citations(markdown: str, valid: set[int]) -> tuple[str, dict[int, i
     return re.sub(r"\[(\d{1,2})\]", replace, markdown), mapping
 
 
-#: 表格里出现这些词，说明这一行只是「没数据」的占位，对读者没有信息量。
+#: 表格里出现这些词，说明这一格只是「没数据」的占位，对读者没有信息量。
+#: 「未载」是实测漏网的一个：模型会建一列「年代」再逐格填「未载」，
+#: 于是报告里出现一整列空表，看起来像资料极差（其实只是它不该建这一列）。
 _PLACEHOLDER = re.compile(
-    r"资料未说明|未说明|未覆盖|无法判断|暂无法|资料不足|不明确|未知|N/?A|无数据"
+    r"资料未说明|未说明|未覆盖|无法判断|暂无法|资料不足|不明确|未知|未载|未提供|未给出|不详|暂无|N/?A|无数据"
 )
 _SEPARATOR = re.compile(r"^\|[\s:|-]+\|$")
 
@@ -239,6 +244,73 @@ def strip_placeholder_rows(markdown: str) -> str:
             continue  # 整行都缺数据
         lines.append("| " + " | ".join(cleaned) + " |")
     return "\n".join(lines)
+
+
+def strip_empty_columns(markdown: str, *, ratio: float = 0.6) -> str:
+    """删掉「几乎所有单元格都是占位」的表格列。
+
+    实测：模型给「术语演变」表建了一列「年代」，五行的年代全是「未载」——
+    读者看到的是一整列空白，会误以为资料极差，其实只是这列根本不该存在。
+    保留规则：首列永远保留（它是行标签），其余列占位比例超过阈值就整列删除。
+
+    :param markdown: 报告正文（Markdown）。
+    :param ratio: 占位单元格占比达到该值即删除该列。
+    :return: 去掉空列后的正文。
+    """
+
+    def is_row(line: str) -> bool:
+        text = line.strip()
+        return text.startswith("|") and text.endswith("|")
+
+    def cells_of(line: str) -> list[str]:
+        return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+    def rebuild(block: list[str]) -> list[str]:
+        rows = [cells_of(line) for line in block]
+        width = max(len(row) for row in rows)
+        rows = [row + [""] * (width - len(row)) for row in rows]
+        data_rows = [row for index, row in enumerate(rows) if index == 0 or not _SEPARATOR.match(
+            "| " + " | ".join(row) + " |"
+        )]
+        body_rows = data_rows[1:] or data_rows
+        keep = [0]
+        for column in range(1, width):
+            filled = [row[column] for row in body_rows if row[column]]
+            if not filled:
+                continue
+            placeholders = sum(
+                1
+                for cell in filled
+                if _PLACEHOLDER.search(cell) or cell.strip() in {"—", "-", "–"}
+            )
+            if placeholders / len(filled) < ratio:
+                keep.append(column)
+        if len(keep) == width:
+            return block
+        rebuilt: list[str] = []
+        for line in block:
+            row = cells_of(line)
+            row = row + [""] * (width - len(row))
+            if _SEPARATOR.match(line.strip()):
+                rebuilt.append("| " + " | ".join("---" for _ in keep) + " |")
+            else:
+                rebuilt.append("| " + " | ".join(row[column] for column in keep) + " |")
+        return rebuilt
+
+    output: list[str] = []
+    lines = markdown.split("\n")
+    index = 0
+    while index < len(lines):
+        if not is_row(lines[index]):
+            output.append(lines[index])
+            index += 1
+            continue
+        block: list[str] = []
+        while index < len(lines) and is_row(lines[index]):
+            block.append(lines[index])
+            index += 1
+        output.extend(rebuild(block))
+    return "\n".join(output)
 
 
 def parse_used_citations(markdown: str) -> list[int]:

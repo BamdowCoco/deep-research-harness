@@ -669,6 +669,7 @@ async def _write_report(
         prune_unbacked_conclusion,
         renumber_citations,
         strip_citation_column,
+    strip_empty_columns,
         strip_placeholder_rows,
     )
 
@@ -752,6 +753,8 @@ async def _write_report(
 
     # 表格里的「资料未说明」行：读者要的是数据，不是占位符
     markdown = strip_placeholder_rows(markdown)
+    # 占位清理之后再看整列：模型会建一整列「未载」的表，读者会误以为资料极差
+    markdown = strip_empty_columns(markdown)
     # 表格里不要「依据/来源」列：引用写在表格前后，列只放事实
     markdown = strip_citation_column(markdown)
     # 结论里提到、正文却没展开的型号，整句删掉——无出处的推荐比少一句更糟

@@ -1,9 +1,9 @@
-"""writer 纯函数测试：表格占位行清洗。
+﻿"""writer 纯函数测试：表格占位行清洗。
 
 原与重排的 parse_keep 测试同放 test_rerank.py；LLM 重排撤销（决策记录 D29）后移到这里。
 """
 
-from app.graph.writer import strip_placeholder_rows
+from app.graph.writer import strip_empty_columns, strip_placeholder_rows
 
 
 def test_strip_placeholder_rows_removes_only_data_rows() -> None:
@@ -31,3 +31,26 @@ def test_strip_placeholder_rows_keeps_plain_paragraphs() -> None:
     markdown = "正文里提到「资料未说明」是允许的，它不是表格行。"
 
     assert strip_placeholder_rows(markdown) == markdown
+
+def test_strip_empty_columns_drops_all_placeholder_column() -> None:
+    # 「年代」列五行全是「未载」时必须整列删掉：留着会让读者以为资料极差
+    markdown = (
+        "| 阶段 | 年代 | 定义 |\n"
+        "| --- | --- | --- |\n"
+        "| 曲线拟合 | 未载 | 区分训练/泛化误差 |\n"
+        "| 偏差方差 | 未载 | 误差呈 U 型 |\n"
+    )
+    cleaned = strip_empty_columns(markdown)
+    assert "年代" not in cleaned
+    assert "曲线拟合" in cleaned and "偏差方差" in cleaned
+
+
+def test_strip_empty_columns_keeps_partially_filled_column() -> None:
+    markdown = (
+        "| 方法 | 年份 | 说明 |\n"
+        "| --- | --- | --- |\n"
+        "| A | 1992 | 首次提出 |\n"
+        "| B | 未载 | 后续改进 |\n"
+    )
+    cleaned = strip_empty_columns(markdown)
+    assert "年份" in cleaned
