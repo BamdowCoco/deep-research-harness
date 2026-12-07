@@ -206,23 +206,13 @@ _NON_CJK_SCRIPT = re.compile(r"[\uac00-\ud7af\u3040-\u30ff\u0400-\u04ff\u0e00-\u
 _KEEP_LOCALES = frozenset({"zh", "cn", "en"})
 
 
-#: 「影响 / 趋势 / 行业」类课题的关键词：这类型面问产业变化，不是价格与参数。
-INDUSTRY_TOPIC = re.compile(r"(影响|趋势|格局|冲击|变革|industry|impact|trend)", re.I)
-#: 价格与规格类问题：这类问题在「影响类」课题里最多留一条。
+#: 价格与规格类问题：「行业影响 / 趋势预测」画像里这类问题最多留一条
+#: （裁剪逻辑见 planner.trim_pricing_questions，门控按画像 archetype，D32）。
 _PRICING_QUESTION = re.compile(
     r"(定价|价格|计费|费率|折扣|成本|单价|上下文窗口|参数|规格|"
     r"pricing|price|billing|discount|context window|spec)",
     re.I,
 )
-
-
-def is_industry_topic(topic: str) -> bool:
-    """这条课题是不是「产业影响 / 趋势」型。
-
-    :param topic: 研究课题。
-    :return: 命中影响类关键词返回 True。
-    """
-    return bool(INDUSTRY_TOPIC.search(topic or ""))
 
 
 def is_pricing_question(question: str) -> bool:

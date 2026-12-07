@@ -19,7 +19,7 @@ import httpx
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.graph.budget import LlmUsage, estimate_tokens, usage_from_payload
-from app.graph.queries import is_bare_generic
+from app.graph.queries import is_bare_generic, is_pricing_question
 
 logger = get_logger(__name__)
 
@@ -65,6 +65,8 @@ title 要求：把用户那句粗糙的课题收窄成一句更准的研究题�
   不要叠加「具体年份 + 罕见指标」这类组合（例如「2024–2025 年 TCO 实测数据」通常查不到），
   宁可问「两者在托管定价上的差异」这种一定有资料的问题；
 - question 之间不重叠，覆盖对象、维度、时间范围；
+- **画像里列出的每个维度至少要被一个问题覆盖**：允许把相邻的两个维度合并进同一题，
+  但不允许整个维度没有问题对应——画像给了 5 个维度却只拆 3 题，报告必然缺一整块；
 - query 必须是 2–8 个词的关键词组合，不要整句、不要问号，专有名词保留；
 - query 要带领域限定，避免单词歧义（写 `long context retrieval LLM`，不要只写 `long`；
   写 `lost update database`，不要只写 `lost`）；单词查询一律不接受；
@@ -110,6 +112,39 @@ def rule_plan(topic: str) -> list[str]:
         f"{base} 的成本、性能对比",
         f"{base} 的风险、限制与适用边界",
     ]
+
+
+#: 需要裁剪价格/规格题的画像类型：这两类预设实测会被模型反复拆成「API 定价 + 参数」。
+#: 模型生成的画像（如「交通影响评估」）不裁——它们的「成本 / 票价」题是合法维度。
+#: 旧门控 is_industry_topic 按课题正则判（含泛化词「影响」），地铁等民生题会被误伤（D32）。
+PRICING_TRIM_ARCHETYPES = frozenset({"行业影响", "趋势预测"})
+
+
+def trim_pricing_questions(
+    plan: list[dict[str, str]], archetype: str
+) -> list[dict[str, str]]:
+    """行业影响 / 趋势预测类画像里，价格与规格题最多留一条。
+
+    提示词已经写明这条规则，但模型反复把「行业影响」拆成「API 定价 + 参数」——
+    实测 4 个问题里仍有 1 个是价格题。这里用确定性的过滤兜住，宁可只剩 3 个
+    产业问题，也不要让报告标题与结论被价格主导。过滤后不足 3 条时不生效，
+    避免把证据池砍到没法写报告。
+
+    :param plan: 拆题输出 ``[{question, queries, ...}]``。
+    :param archetype: 画像类型名；只有 :data:`PRICING_TRIM_ARCHETYPES` 里的才裁。
+    :return: 过滤后的 plan；非行业画像或过滤后不足 3 条时原样返回。
+    """
+    if archetype not in PRICING_TRIM_ARCHETYPES:
+        return plan
+    pricing_seen = False
+    kept: list[dict[str, str]] = []
+    for item in plan:
+        if is_pricing_question(item["question"]):
+            if pricing_seen:
+                continue
+            pricing_seen = True
+        kept.append(item)
+    return kept if len(kept) >= 3 else plan
 
 
 async def llm_plan(
