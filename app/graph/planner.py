@@ -1,4 +1,4 @@
-"""规划：把课题拆成 3–5 个子问题。
+﻿"""规划：把课题拆成 3–5 个子问题。
 
 有模型时让模型拆，失败或无 key 时用规则拆——规则版保证本地与 CI 可用，
 也让评测在没有模型的情况下可复现。
@@ -20,6 +20,7 @@ from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.graph.budget import LlmUsage, estimate_tokens, usage_from_payload
 from app.graph.queries import is_bare_generic, is_pricing_question
+from app.tools.scholar import is_english_query
 
 logger = get_logger(__name__)
 
@@ -145,6 +146,35 @@ def trim_pricing_questions(
             pricing_seen = True
         kept.append(item)
     return kept if len(kept) >= 3 else plan
+
+
+#: 每题保留的中文检索词条数。总查询数 = 题数 ×(此值 + 是否有 en)。
+#: 实测 DeepSeek 搜索按账号串行排队（3 条并发 ≈ 3× 单条耗时），
+#: 所以检索耗时 ≈ 查询条数 × 3–4.5 秒；25 条要 110 秒上下，压到 15 条约 65 秒。
+_QUERIES_PER_QUESTION = 2
+
+
+def trim_queries(plan: list[dict[str, str]]) -> list[dict[str, str]]:
+    """压缩每题检索词：保留前 N 条中文 + 1 条英文。
+
+    为什么只留英文一条：英文词是 arxiv/GitHub 的唯一入口，删掉会让学术通道失效；
+    中文词按模型给的顺序取前 N 条，通常第一条是「对象 + 资料类型」、第二条是对象本身
+    （planner 提示词要求过这两种定向查询）。
+
+    代价：首轮覆盖率下降、补搜触发率上升——D36 的补搜评估已确认补搜能补回这类漏抓，
+    所以先压缩再观察，而不是直接删补搜。
+
+    :param plan: 拆题输出 ``[{question, queries, ...}]``。
+    :return: 每题的 queries 被裁剪后的新 plan（原对象不被修改）。
+    """
+    trimmed: list[dict[str, str]] = []
+    for item in plan:
+        queries = [str(q) for q in item.get("queries") or []]
+        chinese = [q for q in queries if not is_english_query(q)]
+        english = [q for q in queries if is_english_query(q)]
+        kept = chinese[:_QUERIES_PER_QUESTION] + english[:1]
+        trimmed.append({**item, "queries": kept or queries})
+    return trimmed
 
 
 async def llm_plan(
