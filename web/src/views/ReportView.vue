@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { getReport, getRun, type ReportDto } from "../api";
@@ -332,8 +332,8 @@ const rendered = computed(() => {
 .report li::marker { color: var(--indigo); }
 /* 表格可能 4 列以上：容器窄时允许横向滚动，不能把「依据」列裁掉——
    读者看不到引用列，就等于这张表没有出处。 */
-.report table { width: 100%; border-collapse: collapse; margin: 10px 0 14px; font-size: 12.5px; display: block; overflow-x: auto; }
-.report th, .report td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; white-space: normal; }
+/* 表格与正文同字号、同宽：字号 12.5 → 14px，铺满卡片；列多时保持横向滚动 */`n.report table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 14px; line-height: 1.7; display: block; overflow-x: auto; }
+.report th, .report td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; white-space: normal; }
 .report th { background: #f2f4fb; font-weight: 600; white-space: nowrap; }
 .report tbody tr:nth-child(even) td { background: #fafbff; }
 /* 重点：荧光笔效果比纯加粗更容易扫到 */
