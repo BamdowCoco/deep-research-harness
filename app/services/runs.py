@@ -45,6 +45,8 @@ logger = get_logger(__name__)
 _FETCH_BUDGET_SECONDS = 180.0
 _FETCH_HOST_TIMEOUT_SECONDS = 8.0
 _FETCH_LIMIT = 10
+#: 每题最低抓取名额：低于这个数，该题常常一条正文都拿不到（实测 Q2 只有 2 个名额、1 篇正文）。
+_FETCH_FLOOR_PER_QUESTION = 3
 _FETCH_LIMIT_MAX = 30
 
 _TERMINAL_STATUSES = {
@@ -1557,39 +1559,36 @@ async def _stage_search(
     for url in fetched:
         picked.add(url)
     fetch_limit = min(_FETCH_LIMIT_MAX, max(_FETCH_LIMIT, len(queries) * 2))
-    # 抓取名额按来源类型分桶轮转：只按「像不像官方文档」排序，会把学术站与博物馆站
-    # 整个挤掉（实测睡眠剥夺题只抓到 9 页、且全是科普与新闻，判定 21 条候选全否）。
-    # 每类给保底名额，剩下的按分数补；类别按画像声明的资料类型映射。
-    buckets: dict[str, list[Any]] = {"official": [], "academic": [], "media": [], "other": []}
-    for hit, _query in ranked_pairs:
-        if hit.url in picked:
-            continue
-        buckets[_source_bucket(hit)].append(hit)
-    per_bucket = max(4, fetch_limit // 4)
-    taken: dict[str, int] = {name: 0 for name in buckets}
-    progressed = True
-    while len(targets) < fetch_limit and progressed:
-        progressed = False
-        for name, queue in buckets.items():
-            if not queue or taken[name] >= per_bucket or len(targets) >= fetch_limit:
-                continue
-            hit = queue.pop(0)
-            taken[name] += 1
-            progressed = True
+    # 名额分配：每题先保底 _FETCH_FLOOR_PER_QUESTION 个，剩余按全局分数补。
+    # 纯全局排序会让某题整体排到 30 名之外（实测数学 Q2 命中 15 条、只拿 2 个名额、
+    # 仅 1 篇正文）；纯平均又会让强题的高分页给弱题的低分页让位。保底 + 全局兜底取中间。
+    owner: dict[str, int] = {}
+    for index, item in enumerate(planner_plan):
+        for query in item.get("queries") or []:
+            owner[str(query)] = index
+    per_question_pairs: dict[int, list[Any]] = {}
+    for pair in ranked_pairs:
+        per_question_pairs.setdefault(owner.get(str(pair[1]), -1), []).append(pair)
+
+    for _index, pairs in per_question_pairs.items():
+        floor = 0
+        for hit, _query in pairs:
+            if floor >= _FETCH_FLOOR_PER_QUESTION or len(targets) >= fetch_limit:
+                break
             if hit.url in picked:
                 continue
             picked.add(hit.url)
             targets.append(hit.url)
-    # 名额还有剩余就按分数补满（不再受单类保底限制）
-    if len(targets) < fetch_limit:
-        for queue in buckets.values():
-            for hit in queue:
-                if len(targets) >= fetch_limit:
-                    break
-                if hit.url in picked:
-                    continue
-                picked.add(hit.url)
-                targets.append(hit.url)
+            floor += 1
+
+    # 剩余名额按全局分数补满
+    for hit, _query in ranked_pairs:
+        if len(targets) >= fetch_limit:
+            break
+        if hit.url in picked:
+            continue
+        picked.add(hit.url)
+        targets.append(hit.url)
     fetched.update(
         await fetch_texts(
             targets,
