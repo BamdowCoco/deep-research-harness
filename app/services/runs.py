@@ -1164,9 +1164,7 @@ async def _stage_planner(
         latency_ms=int((time.perf_counter() - t0) * 1000),
             run=run,
     )
-    # 每题对应的检索词，供检索阶段按题分配抓取名额
-    question_queries = [list(item.get("queries") or []) for item in plan]
-    return questions, queries, title, question_queries
+    return questions, queries, title
 
 
 #: 出现在 URL 或标题里说明这页更像一手资料，而不是转载/问答。
@@ -1332,7 +1330,6 @@ async def _stage_search(
     session: AsyncSession,
     run: Run,
     queries: list[str],
-    question_queries: list[list[str]] | None = None,
 ) -> None:
     """节点：逐条检索词去搜，按 URL 去重落 ``sources``。
 
@@ -1484,43 +1481,39 @@ async def _stage_search(
     for url in fetched:
         picked.add(url)
     fetch_limit = min(_FETCH_LIMIT_MAX, max(_FETCH_LIMIT, len(queries) * 2))
-    # 名额按「题」分配，而不是全局排队抢 30 个位。
-    # 全局排序下，一题的结果很可能整体排在 30 名之外，连被抓的机会都没有——
-    # 实测数学题 Q3（各分支产出/活跃度差异）首轮 0 条证据、候选句全靠别题的页面，
-    # 只能等补搜去捞；这正是「补搜看起来很有用」的主要原因。
-    owner = {q: index for index, qs in enumerate(question_queries or []) for q in qs}
-    per_question_hits: dict[int, list[Any]] = {}
-    for hit, query in ranked_pairs:
-        per_question_hits.setdefault(owner.get(query, -1), []).append(hit)
-
-    n_questions = max(1, len(question_queries or []))
-    quota = max(3, fetch_limit // n_questions)
-    # 第一轮：每题按自己的排序取 quota 个，且题内也做来源类型轮转，
-    # 避免一题的名额被同一类站点（比如全新闻）占满。
-    for _index, hits in per_question_hits.items():
-        inner: dict[str, list[Any]] = {"official": [], "academic": [], "media": [], "other": []}
-        for hit in hits:
-            if hit.url not in picked:
-                inner[_source_bucket(hit)].append(hit)
-        ordered: list[Any] = []
-        while any(inner.values()) and len(ordered) < quota:
-            for name in inner:
-                if inner[name] and len(ordered) < quota:
-                    ordered.append(inner[name].pop(0))
-        for hit in ordered:
-            if hit.url in picked or len(targets) >= fetch_limit:
+    # 抓取名额按来源类型分桶轮转：只按「像不像官方文档」排序，会把学术站与博物馆站
+    # 整个挤掉（实测睡眠剥夺题只抓到 9 页、且全是科普与新闻，判定 21 条候选全否）。
+    # 每类给保底名额，剩下的按分数补；类别按画像声明的资料类型映射。
+    buckets: dict[str, list[Any]] = {"official": [], "academic": [], "media": [], "other": []}
+    for hit, _query in ranked_pairs:
+        if hit.url in picked:
+            continue
+        buckets[_source_bucket(hit)].append(hit)
+    per_bucket = max(4, fetch_limit // 4)
+    taken: dict[str, int] = {name: 0 for name in buckets}
+    progressed = True
+    while len(targets) < fetch_limit and progressed:
+        progressed = False
+        for name, queue in buckets.items():
+            if not queue or taken[name] >= per_bucket or len(targets) >= fetch_limit:
                 continue
-            picked.add(hit.url)
-            targets.append(hit.url)
-    # 第二轮：还有剩余名额就按全局分数补满（题少的题让位给题多的）
-    if len(targets) < fetch_limit:
-        for hit, _query in ranked_pairs:
-            if len(targets) >= fetch_limit:
-                break
+            hit = queue.pop(0)
+            taken[name] += 1
+            progressed = True
             if hit.url in picked:
                 continue
             picked.add(hit.url)
             targets.append(hit.url)
+    # 名额还有剩余就按分数补满（不再受单类保底限制）
+    if len(targets) < fetch_limit:
+        for queue in buckets.values():
+            for hit in queue:
+                if len(targets) >= fetch_limit:
+                    break
+                if hit.url in picked:
+                    continue
+                picked.add(hit.url)
+                targets.append(hit.url)
     fetched.update(
         await fetch_texts(
             targets,
@@ -1728,7 +1721,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
         # 续跑：已经成功过的节点直接跳过，并复用它的输出当下游输入。
         planner_out = await _step_output(session, run.id, "planner")
         if planner_out is None:
-            questions, queries, title, question_queries = await _stage_planner(session, run, llm)
+            questions, queries, title = await _stage_planner(session, run, llm)
         else:
             questions = [str(q) for q in planner_out.get("questions") or []]
             queries = [str(q) for q in planner_out.get("queries") or []] or questions
@@ -1736,7 +1729,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
             logger.info("run.resume", extra={"run_id": run.id, "skip": "planner"})
 
         if await _step_output(session, run.id, "search") is None:
-            await _stage_search(session, run, queries, question_queries)
+            await _stage_search(session, run, queries)
 
         if await _step_output(session, run.id, "evidence_judge") is None:
             await _stage_evidence(session, run, questions, queries, llm)
