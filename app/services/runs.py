@@ -1,4 +1,4 @@
-"""运行用例：创建、执行、查询。
+﻿"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -479,9 +479,27 @@ async def _supplement_gaps(
     :param llm: 模型配置；有模型时补搜词由模型按「缺什么资料」现场写。
     :return: 补搜统计，写进步骤 output。
     """
+    # 缺口口径必须与正文收录口径一致：writer 用 coverage.select_answerable
+    # （≥2 条且最高分 ≥0.18）决定哪题进正文。此前这里只看「条数 <2」，
+    # 于是「2 条弱证据」的题既进不了正文、也不触发补搜，缺口被静默丢掉
+    # （实测前端题 4 题都有 2 条以上证据，却有 1 题因最高分不足被裁）。
+    from app.graph.coverage import MIN_EVIDENCE, STRONG_EVIDENCE_SCORE
     from app.services.settings import get_row
 
-    gaps = [q for q in questions if per_question.get(q, 0) < _GAP_THRESHOLD]
+    best_rows = (
+        await session.execute(
+            select(Evidence.question, func.max(Evidence.relevance))
+            .where(Evidence.run_id == run.id)
+            .group_by(Evidence.question)
+        )
+    ).all()
+    best_score = {str(q): float(score or 0.0) for q, score in best_rows}
+    gaps = [
+        q
+        for q in questions
+        if per_question.get(q, 0) < MIN_EVIDENCE
+        or best_score.get(q, 0.0) < STRONG_EVIDENCE_SCORE
+    ]
     stats: dict[str, Any] = {
         "gap_questions": len(gaps),
         "supplemented": 0,
