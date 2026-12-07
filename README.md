@@ -133,14 +133,14 @@ app/
 sandbox/              runner（AST 白名单 + 受限执行）· Dockerfile
 evals/                questions.json · run_eval.py · results/
 web/                  Vue 3 工作台：任务 · 轨迹 · 证据板 · 报告 · 沙箱 · 评测
-tests/                72 个单测（不含数据库依赖）
+tests/                75 个单测（不含数据库依赖）
 docs/                 独立 git 仓库：方案、决策记录、学习笔记、设计稿
 ```
 
 ## 质量
 
 ```bash
-uv run pytest -q       # 72 passed
+uv run pytest -q       # 75 passed
 uv run ruff check .    # clean
 ```
 

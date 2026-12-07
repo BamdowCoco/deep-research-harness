@@ -253,8 +253,20 @@ async def _extract_for_question(
     seen: set[str],
 ) -> int:
     """从给定来源里为某一个问题抽句，返回新增条数。"""
-    from app.graph.evidence import dedup_key, extract_quotes
+    from app.graph.evidence import dedup_key, extract_quotes, near_duplicate
 
+    # 该题已入库的证据作为近重复基线：补搜带回来的常常是又一个转载页（D37）
+    kept_quotes: list[str] = list(
+        (
+            await session.execute(
+                select(Evidence.quote).where(
+                    Evidence.run_id == run.id, Evidence.question == question[:300]
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     added = 0
     for source in sources:
         for quote, score in extract_quotes(
@@ -263,7 +275,10 @@ async def _extract_for_question(
             key = dedup_key(quote)
             if key in seen:
                 continue
+            if any(near_duplicate(quote, kept) for kept in kept_quotes):
+                continue
             seen.add(key)
+            kept_quotes.append(quote)
             session.add(
                 Evidence(
                     run_id=run.id,
@@ -302,7 +317,7 @@ async def _judge_evidence(
     :param step: 当前步骤，用于记录模型用量。
     :return: ``(证据条数, 每个问题的证据条数)``。
     """
-    from app.graph.evidence import dedup_key, extract_quotes
+    from app.graph.evidence import dedup_key, extract_quotes, near_duplicate
 
     sources = await get_run_sources(session, run.id)
     seen = await _existing_dedup_keys(session, run.id)
@@ -361,12 +376,20 @@ async def _judge_evidence(
         if llm is None:
             await _extract_for_question(session, run, question, sources, seen)
         else:
-            for index in keep[:_EVIDENCE_PER_QUESTION]:
+            # 名额按「插入数」计：近重复不占坑，下一条不同内容的候选顶上来——
+            # 否则同一份榜单的三个转载页会把「收录哪些词」的名额吃光（D37）。
+            kept_quotes: list[str] = []
+            for index in keep:
+                if len(kept_quotes) >= _EVIDENCE_PER_QUESTION:
+                    break
                 source, quote, score = cands[index]
                 key = dedup_key(quote)
                 if key in seen:
                     continue
+                if any(near_duplicate(quote, kept) for kept in kept_quotes):
+                    continue
                 seen.add(key)
+                kept_quotes.append(quote)
                 session.add(
                     Evidence(
                         run_id=run.id,
@@ -390,6 +413,9 @@ async def _judge_evidence(
 _MAX_URL_CHARS = 500
 _THIN_PAGE_CHARS = 500
 _MAX_PAGE_CHARS = 4000
+#: 正文短于这个字数视为抓取失败：错误页（「网络不给力」21 字）、微信 UI 碎片（38 字）
+#: 曾按 body 入库，污染来源池与正文率统计；一律退回摘要（D37）。
+_MIN_BODY_CHARS = 50
 
 #: 证据配额：表格类页面一行就是一条事实（价格、规格各一行），掐到 3 条会把
 #: 同一个价格表的前三行（模型名、版本、输出长度）留下、把真正要的价格行截掉。
@@ -1301,6 +1327,14 @@ async def _stage_search(
     # 调试模式一律走 mock：它的定义就是「不依赖外部服务跑通流程」
     search_name = "mock" if row.debug_mode else (row.search_provider or None)
     provider = get_search_provider(search_name, api_key=row.search_api_key or row.llm_api_key)
+    # 学术通道门控（D37）：画像声明需要论文/代码仓/学术综述时，英文词才路由
+    # arxiv/GitHub。盘点类题的英文词进学术通道会捞回十几条无关 NLP 论文，
+    # 白占检索与抓取名额（实测流行语题 12 条 arxiv 命中、0 条进证据）。
+    profile_out = await _step_output(session, run.id, "profile") or {}
+    academic = bool(
+        {"论文", "代码仓", "学术综述"}
+        & set(profile_from_output(profile_out, run.topic).source_types)
+    )
     t0 = time.perf_counter()
     seen: set[str] = {s.url for s in await get_run_sources(session, run.id)}
     before = len(seen)
@@ -1319,7 +1353,7 @@ async def _stage_search(
         async with gate:
             web = await provider.search(query, limit=5)
             counts = {"web": len(web)}
-            if not row.debug_mode and is_english_query(query):
+            if academic and not row.debug_mode and is_english_query(query):
                 # 英文词既要走网页、也要走论文与代码仓：
                 # 官方文档与定价页是**网页**（openai.com/api/pricing 这类），
                 # 只发给 arxiv/GitHub 永远拿不到——这正是之前英文词一条网页都没有的原因。
@@ -1513,6 +1547,8 @@ async def _stage_search(
 
     for hit in pending:
         body = fetched.get(hit.url) or ""
+        if len(body) < _MIN_BODY_CHARS:
+            body = ""  # 错误页 / UI 碎片视为抓取失败，退回摘要（D37）
         session.add(
             Source(
                 run_id=run.id,

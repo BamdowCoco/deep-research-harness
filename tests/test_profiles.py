@@ -40,3 +40,11 @@ def test_keyword_profile_falls_back_to_generic() -> None:
     # 都不命中时退回「通用研究」——这是 _stage_profile 触发模型现场生成的信号
     profile = keyword_profile("城市地铁建设对通勤时间与沿线房价的影响")
     assert profile.archetype == "通用研究"
+
+
+def test_listing_and_review_presets_lead_with_entities() -> None:
+    # 实体维度必须排头（D37）：元信息排头时拆题第一问会变成「如何界定口径」，
+    # 盘点报告就一个条目都列不全
+    by_name = {p.archetype: p for p in PRESETS}
+    assert by_name["盘点清单"].dimensions[0] == "代表性条目与出处"
+    assert by_name["评测综述"].dimensions[0] == "公开结果"

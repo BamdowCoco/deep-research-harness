@@ -155,3 +155,25 @@ def extract_quotes(
 def dedup_key(sentence: str) -> str:
     """句子级去重键：同一句话在多个来源出现只保留一条证据。"""
     return hashlib.sha1(sentence.strip().encode("utf-8")).hexdigest()[:32]
+
+
+def near_duplicate(a: str, b: str, threshold: float = 0.8) -> bool:
+    """两条引文是否互为近重复（同一内容的转载变体）。
+
+    为什么 sha1 指纹不够用：三个转载页 relay 同一份榜单时，引文往往只差开头
+    一两个字（「也发布了 / 同日 / 发布的」），精确去重键各不相同。实测盘点题
+    「收录了哪些词」的 4 个名额被同一份榜单占了 3 个，报告只能写「资料未列条目」。
+
+    与「冲突检测」（D17/D18）的区别：那里判「是否矛盾」，双向都会错；
+    这里只判「是否转载」，阈值高、动作只是保留分数更高的一条——
+    误判的最坏结果是少一条重复证据，方向安全。
+
+    :param a: 候选引文。
+    :param b: 已保留的引文。
+    :param threshold: 二元组 Dice 相似度阈值。
+    :return: 相似度达到阈值返回 True。
+    """
+    ta, tb = query_terms(a), query_terms(b)
+    if not ta or not tb:
+        return False
+    return 2 * len(ta & tb) / (len(ta) + len(tb)) >= threshold

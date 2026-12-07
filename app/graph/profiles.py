@@ -117,7 +117,8 @@ PRESETS: tuple[ResearchProfile, ...] = (
     ),
     ResearchProfile(
         archetype="评测综述",
-        dimensions=("评测口径", "公开结果", "可复现性", "结论边界"),
+        # 实体第一（D37 体检）：「公开结果」先于「评测口径」，先给读者结果再谈方法论
+        dimensions=("公开结果", "评测口径", "可复现性", "结论边界"),
         source_types=("论文", "代码仓", "官方文档"),
         search_qualifiers=("benchmark", "evaluation", "paper", "results"),
         question_style="问用什么口径测、结果在哪、能否复现",
@@ -127,7 +128,9 @@ PRESETS: tuple[ResearchProfile, ...] = (
     ),
     ResearchProfile(
         archetype="盘点清单",
-        dimensions=("覆盖范围", "入选条目与出处", "分类与共性", "时效性"),
+        # 维度必须实体第一（D37）：实测「覆盖范围」排头时拆题 3/4 是元问题
+        # （口径/分类/发布时间），流行语盘点报告一个词条都没列全。
+        dimensions=("代表性条目与出处", "词条含义与用法", "分类与共性", "榜单口径与覆盖范围"),
         source_types=("榜单盘点", "新闻媒体", "社区讨论"),
         search_qualifiers=("盘点", "榜单", "年度", "top"),
         question_style="问有哪些、各自怎么用、从哪来",
