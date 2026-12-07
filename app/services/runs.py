@@ -1,4 +1,4 @@
-﻿"""运行用例：创建、执行、查询。
+"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -22,7 +22,7 @@ from app.db.models import Evidence, Report, Run, RunStatus, RunStep, Source
 from app.graph.budget import BudgetExceeded, LlmUsage, RunCancelled, check_cancelled, llm_cost_cents
 from app.graph.budget import check as check_budget
 from app.graph.evidence_judge import judge_sentences
-from app.graph.planner import plan_questions, trim_pricing_questions, trim_queries
+from app.graph.planner import plan_questions, trim_pricing_questions
 from app.graph.profile_agent import generate_profile
 from app.graph.profiles import brief, keyword_profile, profile_from_output
 from app.graph.queries import (
@@ -1107,9 +1107,6 @@ async def _stage_planner(
     # planner.trim_pricing_questions）。门控曾按课题正则 is_industry_topic 判，
     # 「影响」二字让地铁等民生课题也命中、合法的「居住成本」题被误删（D32）。
     plan = trim_pricing_questions(plan, profile.archetype)
-    # 检索耗时 ≈ 查询条数 × 3–4.5 秒（服务端按账号串行，并发闸无效）：
-    # 每题压到 2 条中文 + 1 条英文，5 题从 25 条降到 15 条左右（D35/D36 的顺序约束）。
-    plan = trim_queries(plan)
     questions = [item["question"] for item in plan]
     # 一条问题可能对应多条检索词（对比类问题按对象各搜一次），这里展平
     queries = [query for item in plan for query in item["queries"]]
