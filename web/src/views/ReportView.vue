@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { getReport, getRun, type ReportDto } from "../api";
@@ -143,7 +143,10 @@ function autolink(html: string): string {
 }
 
 function inline(text: string, links: Map<number, string>): string {
+  // 行内代码先于其它规则处理：报告里常出现 `take_gil`、`site:` 这类片段，
+  // 原样渲染会把反引号直接露出来（实测 GIL 报告的每个标识符都带反引号）。
   return autolink(esc(text))
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
     .replace(/\[(\d+)\]/g, (_, n) => {
       const url = links.get(Number(n));
@@ -343,8 +346,25 @@ const rendered = computed(() => {
 .report-page .source-list { list-style: none; margin: 10px 0 0; padding: 0; font-size: 12.5px; }
 .report-page .source-list li { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; }
 .report-page .source-list .n { flex: 0 0 auto; color: var(--muted); font: 500 12px var(--mono); }
-.report-page .source-list a { flex: 1; min-width: 0; color: var(--indigo); text-decoration: none; line-height: 1.6; padding: 4px 0; }
+.report-page .source-list a {
+  flex: 1; min-width: 0; color: var(--indigo); text-decoration: none;
+  line-height: 1.6; padding: 4px 0;
+  /* 长 URL 与长提交号会把这一列撑出卡片（实测伸出 389px），必须允许任意断行 */
+  overflow-wrap: anywhere; word-break: break-word;
+}
 .report-page .source-list a:hover { text-decoration: underline; }
+
+/* 正文行宽：全宽排下来一行 50+ 字，中文阅读很累；限到约 42em（≈42 个汉字） */
+.report p, .report li { max-width: 42em; }
+/* 行内代码：报告里出现 `take_gil`、`site:` 这类片段，用等宽底衬区分 */
+.report code {
+  font: 0.95em/1.5 var(--mono);
+  background: #eef1f8;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 4px;
+  overflow-wrap: anywhere;
+}
 
 .report a.cite {
   text-decoration: none; font: 600 12px var(--mono); color: var(--indigo);
