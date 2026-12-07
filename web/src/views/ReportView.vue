@@ -181,7 +181,10 @@ function mdToHtml(md: string, links: Map<number, string>): string {
     const trs = rest
       .map((cells) => `<tr>${cells.map((c) => `<td>${inline(c, links)}</td>`).join("")}</tr>`)
       .join("");
-    return `<table><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table>`;
+    // 表格外面套一层：横向滚动交给容器，table 自身保持 display:table + width:100%。
+    // 之前把 table 设成 display:block（为了滚动），内部表格按内容收缩，
+    // 右侧会留一条空白，看着像没铺满。
+    return `<div class="table-wrap"><table><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table></div>`;
   };
 
   for (let index = 0; index < lines.length; index += 1) {
@@ -307,7 +310,8 @@ const rendered = computed(() => {
 <style>
 /* 方案 B：要点式。层级拉开、正文收紧、列表与高亮承担信息组织。 */
 .report-page { width: 100%; }
-.report { width: 100%; }
+/* 宽屏上限：1280 下完全铺满；更宽的屏两侧留白，正文行长不至于无限拉长 */
+.report { width: 100%; max-width: 1100px; }
 
 @media (min-width: 1600px) {
   .grid.two.report-page { grid-template-columns: minmax(0, 1fr) 400px; }
@@ -332,7 +336,9 @@ const rendered = computed(() => {
 .report li::marker { color: var(--indigo); }
 /* 表格可能 4 列以上：容器窄时允许横向滚动，不能把「依据」列裁掉——
    读者看不到引用列，就等于这张表没有出处。 */
-/* 表格与正文同字号、同宽：字号 12.5 → 14px，铺满卡片；列多时保持横向滚动 */`n.report table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 14px; line-height: 1.7; display: block; overflow-x: auto; }
+/* 表格与正文同字号、同宽：字号 12.5 → 14px，铺满卡片；列多时保持横向滚动 */`n/* 表格容器负责横向滚动；表格本身铺满卡片宽度 */
+.table-wrap { width: 100%; overflow-x: auto; margin: 12px 0 16px; }
+.report table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.7; }
 .report th, .report td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; white-space: normal; }
 .report th { background: #f2f4fb; font-weight: 600; white-space: nowrap; }
 .report tbody tr:nth-child(even) td { background: #fafbff; }
