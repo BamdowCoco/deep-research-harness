@@ -1,4 +1,4 @@
-﻿"""运行用例：创建、执行、查询。
+"""运行用例：创建、执行、查询。
 
 W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定与引用校验在 W2。
 执行是同步的（便于演示与测试），W2 换 worker + 租约时 API 契约不变。
@@ -429,9 +429,10 @@ def _candidate_budget(candidates: list[Any]) -> list[Any]:
     return kept[:_JUDGE_CANDIDATE_CEIL]
 _GAP_THRESHOLD = 2
 #: 每次运行最多补几个问题：再多就变成「无限重搜」，预算和时长都失控。
-_GAP_MAX_QUESTIONS = 3
-#: 每个缺口问题最多补几轮：第一轮换「官方文档 / 定价」，第二轮再换「基准 / 对比 / 教程」。
-_GAP_ROUNDS = 2
+#: 曾是「3 题 × 2 轮」；实测收益大头来自第一轮的模型写词（gap_queries），
+#: 第二轮固定模板是选型口味（benchmark/comparison），对非技术课题基本空转——
+#: 收敛回一轮 × 2 题（D31，即 D13 的原口径），省下的开销花在首轮检索词上更值。
+_GAP_MAX_QUESTIONS = 2
 
 
 async def _supplement_gaps(
@@ -452,6 +453,7 @@ async def _supplement_gaps(
     :param questions: 问题原句。
     :param queries: 与 ``questions`` 对齐的检索词。
     :param per_question: 首轮取证后每个问题的证据条数。
+    :param llm: 模型配置；有模型时补搜词由模型按「缺什么资料」现场写。
     :return: 补搜统计，写进步骤 output。
     """
     from app.services.settings import get_row
@@ -473,112 +475,108 @@ async def _supplement_gaps(
     seen = await _existing_dedup_keys(session, run.id)
     index_of = {question: index for index, question in enumerate(questions)}
 
-    for round_index in range(_GAP_ROUNDS):
-      for question in gaps[:_GAP_MAX_QUESTIONS]:
-          try:
-              await check_budget(session, run)
-          except (BudgetExceeded, RunCancelled):
-              break
+    for question in gaps[:_GAP_MAX_QUESTIONS]:
+        try:
+            await check_budget(session, run)
+        except (BudgetExceeded, RunCancelled):
+            break
 
-          base = queries[index_of.get(question, 0)] if queries else question
-          # 第一轮优先让模型按「缺什么」现场写检索词（带本画像的资料类型），
-          # 失败或模型不可用才退回固定模板——原模板只会追加 official/benchmark，
-          # 对历史、盘点、观念类课题方向是错的。
-          variants_rounds = [
-              [question, f"{base} official documentation", f"{base} pricing docs"],
-              [f"{base} benchmark", f"{base} comparison", f"{base} 教程 对比"],
-          ]
-          if round_index == 0 and llm is not None:
-              from app.graph.gap_queries import gap_queries
+        base = queries[index_of.get(question, 0)] if queries else question
+        # 优先让模型按「缺什么」现场写检索词（带本画像的资料类型），
+        # 失败或模型不可用才退回固定模板——原模板只会追加 official/pricing，
+        # 对历史、盘点、观念类课题方向是错的。
+        variants = [question, f"{base} official documentation", f"{base} pricing docs"]
+        if llm is not None:
+            from app.graph.gap_queries import gap_queries
 
-              profile_out = await _step_output(session, run.id, "profile") or {}
-              made = await gap_queries(
-                  topic=run.topic,
-                  question=question,
-                  count=per_question.get(question, 0),
-                  source_types=[str(item) for item in profile_out.get("source_types") or []],
-                  domains=[_domain_of(url) for url in list(existing_urls)[:12]],
-                  llm=llm,
-              )
-              if made is not None:
-                  model_queries, gap_usage = made
-                  _bill(run, gap_usage, None)
-                  stats["model_queries"] = int(stats.get("model_queries", 0)) + len(model_queries)
-                  variants_rounds[0] = model_queries or variants_rounds[0]
-          fresh: list[Any] = []
-          for candidate in variants_rounds[round_index]:
-              try:
-                  hits = await provider.search(candidate, limit=5)
-              except Exception as exc:  # noqa: BLE001 - 单次补搜失败不该中断运行
-                  logger.info(
-                      "evidence.gap_search_failed",
-                      extra={"run_id": run.id, "error": str(exc)},
-                  )
-                  continue
-              fresh = [
-                  hit
-                  for hit in hits
-                  if hit.url not in existing_urls
-                  and len(hit.url or "") <= _MAX_URL_CHARS
-                  and reject_reason(
-                      hit.url, hit.title, hit.snippet, candidate, score=hit.score
-                  )
-                  is None
-              ][:3]
-              # 同一条检索可能返回重复 URL：先按 URL 去重再入库，
-              # 否则 (run_id,url) 唯一键会抛 IntegrityError、整条运行回滚。
-              seen_round: set[str] = set()
-              fresh = [h for h in fresh if not (h.url in seen_round or seen_round.add(h.url))]
-              if fresh:
-                  break
+            profile_out = await _step_output(session, run.id, "profile") or {}
+            made = await gap_queries(
+                topic=run.topic,
+                question=question,
+                count=per_question.get(question, 0),
+                source_types=[str(item) for item in profile_out.get("source_types") or []],
+                domains=[_domain_of(url) for url in list(existing_urls)[:12]],
+                llm=llm,
+            )
+            if made is not None:
+                model_queries, gap_usage = made
+                _bill(run, gap_usage, None)
+                stats["model_queries"] = int(stats.get("model_queries", 0)) + len(model_queries)
+                variants = model_queries or variants
+        fresh: list[Any] = []
+        for candidate in variants:
+            try:
+                hits = await provider.search(candidate, limit=5)
+            except Exception as exc:  # noqa: BLE001 - 单次补搜失败不该中断运行
+                logger.info(
+                    "evidence.gap_search_failed",
+                    extra={"run_id": run.id, "error": str(exc)},
+                )
+                continue
+            fresh = [
+                hit
+                for hit in hits
+                if hit.url not in existing_urls
+                and len(hit.url or "") <= _MAX_URL_CHARS
+                and reject_reason(
+                    hit.url, hit.title, hit.snippet, candidate, score=hit.score
+                )
+                is None
+            ][:3]
+            # 同一条检索可能返回重复 URL：先按 URL 去重再入库，
+            # 否则 (run_id,url) 唯一键会抛 IntegrityError、整条运行回滚。
+            seen_round: set[str] = set()
+            fresh = [h for h in fresh if not (h.url in seen_round or seen_round.add(h.url))]
+            if fresh:
+                break
 
-          if fresh:
-              texts = await fetch_texts([hit.url for hit in fresh])
-              new_sources: list[Source] = []
-              for hit in fresh:
-                  existing_urls.add(hit.url)
-                  # 抓到正文再核一次：摘要像回事、正文却和检索词无关的页面不要
-                  body = texts.get(hit.url) or ""
-                  if body and not _looks_relevant(f"{hit.title} {body[:800]}", candidate):
-                      stats["rejected"] = int(stats.get("rejected", 0)) + 1
-                      continue
-                  source = Source(
-                      run_id=run.id,
-                      url=hit.url,
-                      title=_clip(hit.title, 255),
-                      domain=_clip(hit.domain, 255),
-                      text=texts.get(hit.url) or "",
-                  )
-                  session.add(source)
-                  new_sources.append(source)
-              await session.flush()
-              stats["new_sources"] += len(new_sources)
-              stats["supplemented"] += 1
-              stats["new_evidence"] += await _extract_for_question(
-                  session, run, question, new_sources, seen
-              )
-              continue
+        if fresh:
+            texts = await fetch_texts([hit.url for hit in fresh])
+            new_sources: list[Source] = []
+            for hit in fresh:
+                existing_urls.add(hit.url)
+                # 抓到正文再核一次：摘要像回事、正文却和检索词无关的页面不要
+                body = texts.get(hit.url) or ""
+                if body and not _looks_relevant(f"{hit.title} {body[:800]}", candidate):
+                    stats["rejected"] = int(stats.get("rejected", 0)) + 1
+                    continue
+                source = Source(
+                    run_id=run.id,
+                    url=hit.url,
+                    title=_clip(hit.title, 255),
+                    domain=_clip(hit.domain, 255),
+                    text=texts.get(hit.url) or "",
+                )
+                session.add(source)
+                new_sources.append(source)
+            await session.flush()
+            stats["new_sources"] += len(new_sources)
+            stats["supplemented"] += 1
+            stats["new_evidence"] += await _extract_for_question(
+                session, run, question, new_sources, seen
+            )
+            continue
 
-          # 没有新 URL，但既有来源里可能只存了摘要：补抓正文后重新抽句
-          all_sources = await get_run_sources(session, run.id)
-          thin = [src for src in all_sources if len(src.text or "") < 200][:3]
-          if not thin:
-              continue
-          refetched = await fetch_texts([src.url for src in thin])
-          improved = [
-                src
-                for src in thin
-                if len(refetched.get(src.url) or "") > len(src.text or "")
-            ]
-          for src in improved:
-              src.text = refetched[src.url]
-          if improved:
-              await session.flush()
-              stats["refetched"] = int(stats.get("refetched", 0)) + len(improved)
-              stats["supplemented"] += 1
-              stats["new_evidence"] += await _extract_for_question(
-                  session, run, question, improved, seen
-              )
+        # 没有新 URL，但既有来源里可能只存了摘要：补抓正文后重新抽句
+        all_sources = await get_run_sources(session, run.id)
+        thin = [src for src in all_sources if len(src.text or "") < 200][:3]
+        if not thin:
+            continue
+        refetched = await fetch_texts([src.url for src in thin])
+        improved = [
+            src
+            for src in thin
+            if len(refetched.get(src.url) or "") > len(src.text or "")
+        ]
+        for src in improved:
+            src.text = refetched[src.url]
+        if improved:
+            await session.flush()
+            stats["refetched"] = int(stats.get("refetched", 0)) + len(improved)
+            stats["supplemented"] += 1
+            stats["new_evidence"] += await _extract_for_question(
+                session, run, question, improved, seen
+            )
 
     await session.commit()
     return stats
@@ -1320,12 +1318,12 @@ async def _stage_search(
     session: AsyncSession,
     run: Run,
     queries: list[str],
-    llm: tuple[str, str, str] | None = None,
 ) -> None:
     """节点：逐条检索词去搜，按 URL 去重落 ``sources``。
 
+    本节点不调模型：LLM 重排已删（D29），深抓兜底直接用设置里的 API key。
+
     :param queries: 短检索词列表（由 planner 产出），不是问题原句。
-    :param llm: 模型配置；有模型时对候选来源做一次相关性重排。
     """
     from app.services.settings import get_row
 
@@ -1430,27 +1428,10 @@ async def _stage_search(
     pending = [(hit, query) for hit, query in pending]
     pending.sort(key=lambda pair: -_authority_score(pair[0]))
 
-    # 重排只依赖标题与摘要，不必等正文抓完：和抓取并行跑，能省下一整段模型等待。
-    rerank_basis = [hit for hit, _query in pending]
-    rerank_task: asyncio.Task | None = None
-    if llm is not None and len(rerank_basis) > 3:
-        from app.graph.rerank import rerank_candidates
-
-        rerank_task = asyncio.create_task(
-            rerank_candidates(
-                topic=run.topic,
-                questions=queries,
-                candidates=[
-                    {
-                        "title": hit.title,
-                        "domain": hit.domain,
-                        "snippet": (hit.snippet or "")[:200],
-                    }
-                    for hit in rerank_basis
-                ],
-                llm=llm,
-            )
-        )
+    # 这里曾并行挂一个 LLM 来源重排（D22，D29 撤销）：输出全有或全无——
+    # 实测 51 条候选被整个否掉（kept 0）后只能回退规则排序，pending 一条没少，
+    # 白花约 9k token 与最多 60 秒等待；剪噪声的职责已由来源准入（D26）
+    # 与检索自带分承担，不再需要模型过滤这一层。
 
     # 只抓前几条的正文：摘要当线索，正文才是证据来源；抓不到的退回摘要。
     # 名额分配要同时满足两件事：
@@ -1580,41 +1561,6 @@ async def _stage_search(
     # 判定随即全否。现在一律保留，入库时用 text_source 标出是正文还是摘要，
     # 由证据判定决定它够不够用——而不是在入口就把材料扔掉。
 
-    # 模型重排：规则只按「实体词是否出现」粗筛，中文查询仍会漏进词典站一类噪声。
-    # 结果按 URL 认领——重排看的是抓取前的那批候选，抓取后 pending 可能已被裁过。
-    rerank_stats: dict[str, Any] = {"before": len(pending), "kept": len(pending), "tokens": 0}
-    if rerank_task is not None:
-        ranked = await rerank_task
-        if ranked is not None:
-            kept_numbers, usage = ranked
-            kept_urls = {
-                rerank_basis[number - 1].url
-                for number in kept_numbers
-                if number - 1 < len(rerank_basis)
-            }
-            kept_hits = [hit for hit in pending if hit.url in kept_urls]
-            # 模型也可能「一条都不留」：那是它的判断，不是故障，但要留痕。
-            # 采纳门槛要防它砍太狠：留不足一半就退回规则结果——宁可多几条待筛，
-            # 也不要把整个证据池砍到没法写报告（实测它曾从 14 条砍到 2 条）。
-            min_keep = max(3, len(pending) // 2)
-            rerank_stats["decision"] = "keep" if len(kept_hits) >= min_keep else "keep_nothing"
-            if len(kept_hits) >= min_keep:
-                pending = kept_hits
-                _bill(run, usage, step)
-                rerank_stats.update(
-                    {"kept": len(pending), "tokens": usage.total, "cost_cents": step.cost_cents}
-                )
-            else:
-                # 采纳门槛是「至少留 2 条」，留不足时退回规则结果；条数要如实记成 0
-                rerank_stats["kept"] = 0
-                if usage.total:
-                    _bill(run, usage, step)
-                    rerank_stats.update({"tokens": usage.total, "cost_cents": step.cost_cents})
-        else:
-            # 重排调用失败不报错，但必须留痕：否则界面上看着「重排跑了」，实际没筛任何东西
-            rerank_stats["skipped"] = "model_unavailable_or_invalid_json"
-            logger.warning("rerank.skipped", extra={"run_id": run.id})
-
     for hit in pending:
         body = fetched.get(hit.url) or ""
         session.add(
@@ -1642,11 +1588,11 @@ async def _stage_search(
             "fetch_targets": len(targets),
             "site_pass": site_pass,
             "deep": deep_stats,
-            "rerank": rerank_stats,
-            # 分阶段耗时：search 慢到底是网络慢、抓取慢，还是重排慢，一眼能看出来
+            # 分阶段耗时：search 慢到底是网络慢、抓取慢，还是收尾慢，一眼能看出来
             "phase_ms": {
                 **phase_ms,
-                "rerank": int((time.perf_counter() - t0) * 1000)
+                # 检索与抓取之外的余量：深抓兜底、排序、入库（LLM 重排已删，D29）
+                "other": int((time.perf_counter() - t0) * 1000)
                 - phase_ms["search"]
                 - phase_ms.get("fetch", 0),
             },
@@ -1780,7 +1726,7 @@ async def execute_run(session: AsyncSession, run: Run) -> dict[str, Any]:
             logger.info("run.resume", extra={"run_id": run.id, "skip": "planner"})
 
         if await _step_output(session, run.id, "search") is None:
-            await _stage_search(session, run, queries, llm)
+            await _stage_search(session, run, queries)
 
         if await _step_output(session, run.id, "evidence_judge") is None:
             await _stage_evidence(session, run, questions, queries, llm)

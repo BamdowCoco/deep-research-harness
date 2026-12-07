@@ -1,4 +1,4 @@
-﻿"""研究画像：先判断「这是哪类课题」，再决定怎么拆、找什么资料、怎么写。
+"""研究画像：先判断「这是哪类课题」，再决定怎么拆、找什么资料、怎么写。
 
 为什么要有这一步
     之前的流水线只有一个隐含画像——「选型比价」。于是「AI 对互联网行业的影响」
@@ -6,7 +6,8 @@
     在于提示词里写死的资料类型与报告形态只覆盖这一族课题。
 
 怎么做
-    - 预设画像按关键词命中（覆盖常见类型），作为示例与兜底；
+    - 预设画像按关键词命中（覆盖常见类型），作为示例与兜底；命中带两道防线
+      （领域门槛 + 弱词最低分），防止「影响」这类泛化词把民生课题误分类；
     - 画像描述五件事：要覆盖的维度、该找的资料类型、问题问法、报告形态、验收标准；
     - 下游只读画像：planner 按维度出题、search 按资料类型分配名额、writer 按形态组织。
 
@@ -55,6 +56,10 @@ class ResearchProfile:
     acceptance: str
     #: 命中关键词（用于规则分类）。
     hints: tuple[str, ...] = field(default_factory=tuple)
+    #: 领域门槛词：非空时课题至少含其一，该预设才参与打分。
+    #: 针对「hint 本身太泛」的预设——如「行业影响」靠一个「影响」就能命中，
+    #: 实测把地铁通勤课题分成了 AI 行业口径；没有行业语境就不该用它。
+    requires: tuple[str, ...] = field(default_factory=tuple)
 
 
 #: 预设画像。命中 hints 时直接采用；未命中时由模型现场生成（见 profile_agent）。
@@ -88,6 +93,7 @@ PRESETS: tuple[ResearchProfile, ...] = (
         report_shape="结论写变化与传导机制 + 变化/证据/影响表",
         acceptance="每个维度至少一节；成本与参数词占比 < 20%",
         hints=("影响", "冲击", "变革", "行业", "格局"),
+        requires=("行业", "产业", "市场", "竞争", "商业"),
     ),
     ResearchProfile(
         archetype="趋势预测",
@@ -162,8 +168,22 @@ PRESETS: tuple[ResearchProfile, ...] = (
 )
 
 
+#: 泛化弱提示词：在课题句里太常见，单独命中不足以判定课题类型。
+#: 实测「城市地铁…对房价的影响」靠一个「影响」命中「行业影响」预设，
+#: 拿到 AI 行业口径的维度，报告整体跑偏。弱词可以参与计分，
+#: 但「只靠弱词命中且总分不够」的预设不算胜出——宁可返回 None 交给模型现场生成。
+WEAK_HINTS = frozenset({"影响", "作用", "变革", "关系", "探讨", "理解", "认识", "标准", "是什么"})
+#: 只靠弱词命中时的最低总分：低于它就当作「没看出课题类型」。
+_MIN_WEAK_ONLY_SCORE = 2
+
+
 def classify(topic: str) -> ResearchProfile | None:
-    """按关键词判断课题属于哪类画像。
+    """按关键词判断课题属于哪类画像（双防线：领域门槛 + 弱词最低分）。
+
+    防线一：预设声明了 ``requires`` 时，课题至少含一个门槛词才参与打分；
+    防线二：命中词全部落在 :data:`WEAK_HINTS` 且总分不足 ``_MIN_WEAK_ONLY_SCORE``
+    时不算胜出。两道防线都拦下时返回 ``None``，由模型现场生成专属画像。
+    并列时保留 PRESETS 里靠前的预设（与原行为一致）。
 
     :param topic: 研究课题。
     :return: 命中的预设画像；都不命中返回 ``None``（交给模型现场生成）。
@@ -171,8 +191,15 @@ def classify(topic: str) -> ResearchProfile | None:
     lowered = (topic or "").lower()
     best: tuple[int, ResearchProfile] | None = None
     for profile in PRESETS:
-        score = sum(1 for hint in profile.hints if hint.lower() in lowered)
-        if score and (best is None or score > best[0]):
+        if profile.requires and not any(word.lower() in lowered for word in profile.requires):
+            continue
+        hits = [hint for hint in profile.hints if hint.lower() in lowered]
+        score = len(hits)
+        if not score:
+            continue
+        if score < _MIN_WEAK_ONLY_SCORE and all(hint.lower() in WEAK_HINTS for hint in hits):
+            continue
+        if best is None or score > best[0]:
             best = (score, profile)
     return best[1] if best else None
 
@@ -215,6 +242,7 @@ def sanitize(profile: ResearchProfile) -> ResearchProfile:
         report_shape=profile.report_shape,
         acceptance=profile.acceptance,
         hints=profile.hints,
+        requires=profile.requires,
     )
 
 
@@ -244,6 +272,7 @@ def keyword_profile(topic: str) -> ResearchProfile:
 __all__ = [
     "CHANNELS",
     "PRESETS",
+    "WEAK_HINTS",
     "ResearchProfile",
     "brief",
     "classify",
@@ -273,5 +302,6 @@ def profile_from_output(output: dict, topic: str) -> ResearchProfile:
             report_shape="",
             acceptance="",
             hints=(),
+            requires=(),
         )
     )

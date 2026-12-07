@@ -1,19 +1,9 @@
-"""来源重排的解析与表格占位行清洗（纯函数）。"""
+"""writer 纯函数测试：表格占位行清洗。
 
-from app.graph.rerank import parse_keep
+原与重排的 parse_keep 测试同放 test_rerank.py；LLM 重排撤销（决策记录 D29）后移到这里。
+"""
+
 from app.graph.writer import strip_placeholder_rows
-
-
-def test_parse_keep_normalises_and_bounds() -> None:
-    payload = '```json\n{"keep": [3, "1", 9, 2, 2]}\n```'
-
-    assert parse_keep(payload, total=3) == [1, 2, 3]
-
-
-def test_parse_keep_rejects_bad_payload() -> None:
-    assert parse_keep("no json here", total=3) == []
-    assert parse_keep('{"keep": "1,2"}', total=3) == []
-    assert parse_keep('{"keep": []}', total=3) == []
 
 
 def test_strip_placeholder_rows_removes_only_data_rows() -> None:
