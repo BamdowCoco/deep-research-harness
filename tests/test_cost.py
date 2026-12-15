@@ -1,47 +1,106 @@
-"""计费：金额由响应里的 usage 决定，缓存命中单独打折。"""
+"""成本计量与预算熔断（纯函数，不依赖数据库/网络）。"""
 
-from app.graph.budget import LlmUsage, llm_cost_cents, usage_from_payload
+from types import SimpleNamespace
 
+import pytest
 
-def test_usage_reads_cache_hit_tokens() -> None:
-    payload = {
-        "usage": {
-            "prompt_tokens": 2000,
-            "completion_tokens": 1000,
-            "prompt_cache_hit_tokens": 1500,
-        }
-    }
-    usage = usage_from_payload(payload)
-
-    assert usage.prompt == 2000
-    assert usage.completion == 1000
-    assert usage.cache_hit == 1500
-    assert usage.total == 3000
+from app.agent.cost import (
+    FETCH_CENTS_PER_CALL,
+    PRICE_SOURCE,
+    SANDBOX_CENTS_PER_SECOND,
+    SEARCH_CENTS_PER_CALL,
+    CostLedger,
+    check_cost_circuit,
+    flush_tool_cost,
+    get_ledger,
+)
+from app.graph.budget import BudgetExceeded
 
 
-def test_usage_without_cache_field_means_all_miss() -> None:
-    usage = usage_from_payload({"usage": {"prompt_tokens": 500, "completion_tokens": 100}})
-
-    assert usage.cache_hit == 0
+def _run(used: int = 0, limit: int = 100) -> SimpleNamespace:
+    return SimpleNamespace(used_cost_cents=used, budget_max_cost_cents=limit)
 
 
-def test_cache_hit_is_cheaper_than_miss() -> None:
-    # 同样 1 万输入 token：全部命中缓存应明显比全部未命中便宜（取整前差 4 倍）
-    hit = llm_cost_cents(10_000, 0, peak=True, cache_hit_tokens=10_000)
-    miss = llm_cost_cents(10_000, 0, peak=True, cache_hit_tokens=0)
-
-    assert hit == 1  # 0.05 分/千 × 10 = 0.5 → 1 分
-    assert miss == 2  # 0.2 分/千 × 10 = 2 分
-
-
-def test_peak_is_double_off_peak() -> None:
-    off = llm_cost_cents(100_000, 10_000, peak=False)
-    peak = llm_cost_cents(100_000, 10_000, peak=True)
-
-    assert peak == off * 2
+def test_unit_prices_come_from_official_pricing() -> None:
+    # 5 元/千次 = 0.005 元/次 = 0.5 分/次；来源与查证日期必须写进账本
+    assert SEARCH_CENTS_PER_CALL == 0.5
+    assert FETCH_CENTS_PER_CALL == 0.5
+    assert SANDBOX_CENTS_PER_SECOND is None  # 官网未公布，待实测
+    assert "api-docs.deepseek.com" in PRICE_SOURCE
+    assert "2026-12-15" in PRICE_SOURCE
 
 
-def test_usage_cost_cents_uses_its_own_cache_split() -> None:
-    usage = LlmUsage(prompt=4000, completion=0, cache_hit=4000)
+def test_ledger_accumulates_and_reports_source() -> None:
+    ledger = CostLedger()
+    ledger.record_search(26)
+    ledger.record_fetch(2)
+    ledger.record_sandbox(1500)
+    ledger.llm_cents = 14
 
-    assert usage.cost_cents(peak=True) == 1
+    detail = ledger.as_dict()
+    assert detail["search_calls"] == 26
+    assert detail["search_cents"] == 13.0
+    assert detail["fetch_calls"] == 2
+    assert detail["fetch_cents"] == 1.0
+    assert detail["tool_cents"] == 14.0
+    assert detail["sandbox_ms"] == 1500
+    assert detail["sandbox_cents"] is None
+    assert detail["price_source"] == PRICE_SOURCE
+
+
+def test_flush_adds_only_the_delta() -> None:
+    run = _run(used=10)
+    ledger = get_ledger(run)
+    ledger.record_search(4)  # 2 分
+
+    flush_tool_cost(run)
+    assert run.used_cost_cents == 12
+
+    # 再入账一次不应重复加同一笔
+    flush_tool_cost(run)
+    assert run.used_cost_cents == 12
+
+    ledger.record_search(2)  # 新增 1 分
+    flush_tool_cost(run)
+    assert run.used_cost_cents == 13
+
+
+def test_circuit_breaker_uses_run_budget_limit() -> None:
+    run = _run(used=98, limit=100)
+    get_ledger(run).record_search(5)  # 2.5 分，未入账
+
+    with pytest.raises(BudgetExceeded):
+        check_cost_circuit(run)
+
+
+def test_circuit_breaker_allows_under_limit() -> None:
+    run = _run(used=10, limit=100)
+    get_ledger(run).record_search(2)
+
+    check_cost_circuit(run)  # 不抛异常即通过
+
+
+def test_circuit_breaker_no_limit_means_no_block() -> None:
+    run = _run(used=999, limit=0)
+    get_ledger(run).record_search(10)
+
+    check_cost_circuit(run)
+
+def test_refresh_cost_includes_tool_fees() -> None:
+    """费用重算必须把工具费并进去，否则下一次模型调用会把它覆盖掉。"""
+    from app.services.runs import _refresh_cost
+
+    run = SimpleNamespace(
+        used_prompt_tokens=0,
+        used_completion_tokens=0,
+        used_cache_hit_tokens=0,
+        used_cost_cents=0,
+        budget_max_cost_cents=500,
+    )
+    get_ledger(run).record_search(20)  # 10 分
+    get_ledger(run).record_fetch(4)    # 2 分
+
+    total = _refresh_cost(run)
+
+    assert total == 12
+    assert run.used_cost_cents == 12

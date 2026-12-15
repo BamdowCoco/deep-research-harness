@@ -7,6 +7,7 @@ W1 只做到「课题 → 子问题 → 来源列表」；报告、证据判定�
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from datetime import datetime
 from typing import Any
@@ -16,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import AgentLoop, AgentState, ToolRegistry, ToolResult, ToolSpec
+from app.agent.cost import check_cost_circuit, flush_tool_cost, get_ledger
 from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.logging import get_logger
@@ -581,6 +583,8 @@ async def _supplement_gaps(
         for candidate in variants:
             try:
                 hits = await provider.search(candidate, limit=5)
+                if search_name == "deepseek":
+                    get_ledger(run).record_search(1)
             except Exception as exc:  # noqa: BLE001 - 单次补搜失败不该中断运行
                 logger.info(
                     "evidence.gap_search_failed",
@@ -683,7 +687,7 @@ async def _supplement_gaps(
         observe=_observe_gap,
         trace=trace,
         max_rounds=_GAP_MAX_QUESTIONS,
-        guard=lambda: check_budget(session, run),
+        guard=lambda: _budget_guard(session, run),
     )
     await gap_loop.run()
     stats["agent_trace"] = trace
@@ -876,12 +880,31 @@ def _refresh_cost(run: Run) -> int:
     :param run: 当前运行（就地更新 ``used_cost_cents``）。
     :return: 新的费用（分）。
     """
-    run.used_cost_cents = llm_cost_cents(
+    # 费用 = LLM token 费 + 工具费（检索/网页抓取按次计价）。
+    # 工具费必须并入这里，否则下一次模型调用按 token 重算时会把工具费覆盖掉
+    # （实测：搜索 10 分 + 抓取 2 分入账后，writer 一次 _bill 又把总数刷回 LLM 部分）。
+    llm_part = llm_cost_cents(
         run.used_prompt_tokens,
         run.used_completion_tokens,
         cache_hit_tokens=run.used_cache_hit_tokens,
     )
+    from app.agent.cost import get_ledger as _get_ledger
+
+    tool_part = int(math.ceil(_get_ledger(run).tool_cents))
+    run.used_cost_cents = llm_part + tool_part
     return run.used_cost_cents
+
+
+async def _budget_guard(session: AsyncSession, run: Run) -> None:
+    """Agent 循环每轮前的守卫：先查取消位，再看费用是否触及熔断线。
+
+    :param session: 数据库会话。
+    :param run: 当前运行。
+    :raises RunCancelled: 用户已取消。
+    :raises BudgetExceeded: 工具费用触及运行预算上限。
+    """
+    await check_cancelled(session, run)
+    check_cost_circuit(run)
 
 
 def _bill(run: Run, usage: LlmUsage, step: RunStep | None = None) -> int:
@@ -901,6 +924,7 @@ def _bill(run: Run, usage: LlmUsage, step: RunStep | None = None) -> int:
     run.used_completion_tokens += usage.completion
     run.used_cache_hit_tokens += usage.cache_hit
     cost = _refresh_cost(run)
+    get_ledger(run).llm_cents = int(cost)
     if step is not None:
         step.tokens = usage.total
         step.cost_cents = usage.cost_cents()
@@ -1512,6 +1536,9 @@ async def _stage_search(
         """取一条检索词的命中，返回 ``(检索词, 命中, 各通道条数)``。"""
         async with gate:
             web = await provider.search(query, limit=5)
+            if search_name == "deepseek":
+                # 每家 provider 的计费口径不同：只有 DeepSeek 搜索按次收费（0.5 分/次）
+                get_ledger(run).record_search(1)
             counts = {"web": len(web)}
             if academic and not row.debug_mode and is_english_query(query):
                 # 英文词既要走网页、也要走论文与代码仓：
@@ -1674,6 +1701,8 @@ async def _stage_search(
 
     async def _render_pages(args: dict[str, Any]) -> ToolResult:
         urls = [str(url) for url in args.get("urls") or []]
+        # DeepSeek Fetch 按次计费（5 元/千次），先记账再发请求：失败也发生过调用
+        get_ledger(run).record_fetch(len(urls))
         deep = await asyncio.gather(*(fetch_markdown(url, row.llm_api_key) for url in urls))
         improved = 0
         for url, text in zip(urls, deep, strict=False):
@@ -1740,11 +1769,14 @@ async def _stage_search(
         observe=_observe_fetch,
         trace=fetch_trace,
         max_rounds=3,
-        guard=lambda: check_cancelled(session, run),
+        guard=lambda: _budget_guard(session, run),
     )
     await fetch_loop.run()
     fetched_ok = sum(1 for text in fetched.values() if text)
     phase_ms["fetch"] = int((time.perf_counter() - t0) * 1000) - phase_ms["search"]
+    # 工具费在节点收尾时统一入账：入账后原有预算守卫与 budget_exhausted 终态即可复用
+    flush_tool_cost(run)
+    cost_snapshot = get_ledger(run).as_dict()
 
     # 这里曾有「深页跟进」（D34 删除）：对落在站点首页的高分命中重抓首页、跟 1–2 条
     # 站内深链。三次真实运行 followed/added 全为 0——检索词带上资料类型限定词后
@@ -1811,6 +1843,8 @@ async def _stage_search(
             "per_question": _per_question_stats(planner_plan, pending_pairs, targets, fetched),
             # Agent 循环的每轮「决策 → 工具 → 观察」记录（工具名、入参摘要、成败、耗时）
             "agent_trace": fetch_trace,
+            # 成本明细：LLM 分账 + 检索/抓取次数 × 单价（含价格来源与查证日期）
+            "cost": cost_snapshot,
             "tools": fetch_registry.schemas(),
             "site_pass": site_pass,
             # 分阶段耗时：search 慢到底是网络慢、抓取慢，还是收尾慢，一眼能看出来
@@ -1845,13 +1879,21 @@ async def _stage_evidence(
 
     supplement = await _supplement_gaps(session, run, questions, queries or [], per_question, llm)
     evidence_count += int(supplement.get("new_evidence", 0))
+    # 补搜产生的检索费在取证节点收尾时入账
+    flush_tool_cost(run)
+    evidence_cost = get_ledger(run).as_dict()
 
     await _finish_step(
         session,
         step,
         # diagnose 只进步骤输出（开发诊断用），不写进报告：
         # 「为什么这题没答」是流水线的问题，不该让读报告的人承担。
-        output={"evidence": evidence_count, **supplement, "diagnose": diagnose},
+        output={
+            "evidence": evidence_count,
+            **supplement,
+            "diagnose": diagnose,
+            "cost": evidence_cost,
+        },
         latency_ms=int((time.perf_counter() - t0) * 1000),
             run=run,
     )
@@ -2042,6 +2084,8 @@ async def execute_run(
                         await session.commit()
                         return _summary(run, questions, sources, started)
 
+                    sandbox_result = out.get("result") or {}
+                    get_ledger(run).record_sandbox(int(sandbox_result.get("ms") or 0))
                     session.add(
                         RunStep(
                             run_id=run.id,
@@ -2049,7 +2093,7 @@ async def execute_run(
                             node="sandbox",
                             status="ok",
                             latency_ms=int((time.perf_counter() - t0) * 1000),
-                            output=out.get("result"),
+                            output=sandbox_result,
                         )
                     )
                     await session.commit()
