@@ -1,0 +1,28 @@
+{
+ "source": "b20455fe-c3bd-41a9-92e9-3f1d8b3ededf",
+ "rows": [
+  {
+   "topic": "MCP 协议的消息结构与版本演进",
+   "run_id": "65e4d6aa-3b20-40d1-80e4-480391367445",
+   "status": "completed",
+   "questions": 5,
+   "sources": 5,
+   "domains": [
+    "modelcontextprotocol.io",
+    "modelcontextprotocol.org"
+   ],
+   "evidence": 3,
+   "covered_questions": 0,
+   "evidenced_questions": 1,
+   "citations": 3,
+   "verified_ratio": 1.0,
+   "chars": 4067,
+   "supplemented": 0,
+   "supplement_evidence": 0,
+   "model_queries": 0,
+   "rescued_by_supplement": 0,
+   "search_ms": 129975,
+   "dropped_rate": 0.0
+  }
+ ]
+}

@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent import AgentLoop, AgentState, ToolRegistry, ToolResult, ToolSpec
 from app.core.config import get_settings
 from app.core.errors import AppError, ErrorCode
 from app.core.logging import get_logger
@@ -522,11 +523,36 @@ async def _supplement_gaps(
     seen = await _existing_dedup_keys(session, run.id)
     index_of = {question: index for index, question in enumerate(questions)}
 
-    for question in gaps[:_GAP_MAX_QUESTIONS]:
+    # ── Agent 循环：观察缺口 → 调 gap.fill 工具 → 观察新增证据 → 决定下一题 ──
+    registry = ToolRegistry()
+    trace: list[dict[str, Any]] = []
+
+    async def _fill_gap(args: dict[str, Any]) -> ToolResult:
+        """补一道缺口题：生成检索词 → 检索 → 抓取 → 抽证据。
+
+        这是一个工具：失败/无新增都如实返回，由循环决定是否换下一题。
+        """
+        question = str(args["question"])
+        before_evidence = int(stats.get("new_evidence", 0))
+        before_runs = int(stats.get("supplemented", 0))
+
+        def _result() -> ToolResult:
+            added = int(stats.get("new_evidence", 0)) - before_evidence
+            rounds = int(stats.get("supplemented", 0)) - before_runs
+            return ToolResult(
+                ok=True,
+                data={"question": question},
+                meta={
+                    "summary": f"补搜 {rounds} 次、新增证据 {added} 条",
+                    "added": added,
+                    "rounds": rounds,
+                },
+            )
+
         try:
             await check_budget(session, run)
         except (BudgetExceeded, RunCancelled):
-            break
+            return ToolResult(ok=False, error="预算耗尽或已取消")
 
         base = queries[index_of.get(question, 0)] if queries else question
         # 优先让模型按「缺什么」现场写检索词（带本画像的资料类型），
@@ -550,6 +576,7 @@ async def _supplement_gaps(
                 _bill(run, gap_usage, None)
                 stats["model_queries"] = int(stats.get("model_queries", 0)) + len(model_queries)
                 variants = model_queries or variants
+
         fresh: list[Any] = []
         for candidate in variants:
             try:
@@ -603,18 +630,16 @@ async def _supplement_gaps(
             stats["new_evidence"] += added
             per_q = stats.setdefault("per_question_added", {})
             per_q[question] = int(per_q.get(question, 0)) + added
-            continue
+            return _result()
 
         # 没有新 URL，但既有来源里可能只存了摘要：补抓正文后重新抽句
         all_sources = await get_run_sources(session, run.id)
         thin = [src for src in all_sources if len(src.text or "") < 200][:3]
         if not thin:
-            continue
+            return _result()
         refetched = await fetch_texts([src.url for src in thin])
         improved = [
-            src
-            for src in thin
-            if len(refetched.get(src.url) or "") > len(src.text or "")
+            src for src in thin if len(refetched.get(src.url) or "") > len(src.text or "")
         ]
         for src in improved:
             src.text = refetched[src.url]
@@ -626,6 +651,42 @@ async def _supplement_gaps(
             stats["new_evidence"] += added
             per_q = stats.setdefault("per_question_added", {})
             per_q[question] = int(per_q.get(question, 0)) + added
+        return _result()
+
+    registry.register(
+        ToolSpec(
+            name="gap.fill",
+            description="对一道证据不足的题：生成补检索词、检索、抓取并抽取证据",
+            input_schema={
+                "type": "object",
+                "properties": {"question": {"type": "string"}},
+                "required": ["question"],
+            },
+            handler=_fill_gap,
+            cost_note="含 1 次模型写词 + N 次检索调用；检索按次计费，单价待实测",
+        )
+    )
+    queue = list(gaps[:_GAP_MAX_QUESTIONS])
+
+    def _decide_gap(_state: AgentState) -> dict[str, Any] | None:
+        if not queue:
+            return None
+        return {"tool": "gap.fill", "args": {"question": queue.pop(0)}}
+
+    def _observe_gap(state: AgentState, result: ToolResult) -> None:
+        state.data["added"] = int(state.data.get("added", 0)) + int(result.meta.get("added", 0))
+
+    gap_loop = AgentLoop(
+        name="evidence.gap_fill",
+        registry=registry,
+        decide=_decide_gap,
+        observe=_observe_gap,
+        trace=trace,
+        max_rounds=_GAP_MAX_QUESTIONS,
+        guard=lambda: check_budget(session, run),
+    )
+    await gap_loop.run()
+    stats["agent_trace"] = trace
 
     await session.commit()
     return stats
@@ -1592,24 +1653,96 @@ async def _stage_search(
             continue
         picked.add(hit.url)
         targets.append(hit.url)
-    fetched.update(
-        await fetch_texts(
-            targets,
+    # ── Agent 循环：抓取页面 → 观察正文率 → 决定是否服务端渲染 → 再观察 ──
+    fetch_trace: list[dict[str, Any]] = []
+    fetch_registry = ToolRegistry()
+
+    async def _fetch_pages(args: dict[str, Any]) -> ToolResult:
+        urls = [str(url) for url in args.get("urls") or []]
+        got = await fetch_texts(
+            urls,
             budget=_FETCH_BUDGET_SECONDS,
             host_timeout=_FETCH_HOST_TIMEOUT_SECONDS,
         )
-    )
-
-    # 正文过短的用 DeepSeek Fetch 兜底：JS 渲染页自己只抓得到几百字
-    # （实测 platform.claude.com/pricing 仅 340 字），服务端渲染能拿全。
-    thin = [url for url in targets if len(fetched.get(url) or "") < _THIN_PAGE_CHARS]
-    if thin and row.llm_api_key and not row.debug_mode:
-        deep = await asyncio.gather(
-            *(fetch_markdown(url, row.llm_api_key) for url in thin[:4])
+        fetched.update(got)
+        bodies = sum(1 for text in got.values() if text)
+        return ToolResult(
+            ok=True,
+            data={"urls": urls},
+            meta={"summary": f"抓取 {len(urls)} 页，命中正文 {bodies} 页", "bodies": bodies},
         )
-        for url, text in zip(thin[:4], deep, strict=False):
+
+    async def _render_pages(args: dict[str, Any]) -> ToolResult:
+        urls = [str(url) for url in args.get("urls") or []]
+        deep = await asyncio.gather(*(fetch_markdown(url, row.llm_api_key) for url in urls))
+        improved = 0
+        for url, text in zip(urls, deep, strict=False):
             if len(text) > len(fetched.get(url) or ""):
                 fetched[url] = text[:_MAX_PAGE_CHARS]
+                improved += 1
+        return ToolResult(
+            ok=True,
+            data={"urls": urls},
+            meta={
+                "summary": f"服务端渲染 {len(urls)} 页，改善 {improved} 页",
+                "improved": improved,
+            },
+        )
+
+    fetch_registry.register(
+        ToolSpec(
+            name="fetch.pages",
+            description="并发抓取一批 URL 的网页正文（自有抓取）",
+            input_schema={
+                "type": "object",
+                "properties": {"urls": {"type": "array", "items": {"type": "string"}}},
+                "required": ["urls"],
+            },
+            handler=_fetch_pages,
+            cost_note="自有抓取，不计费",
+        )
+    )
+    fetch_registry.register(
+        ToolSpec(
+            name="fetch.render",
+            description="用 DeepSeek Fetch 渲染正文过短的页面（JS 渲染页）",
+            input_schema={
+                "type": "object",
+                "properties": {"urls": {"type": "array", "items": {"type": "string"}}},
+                "required": ["urls"],
+            },
+            handler=_render_pages,
+            cost_note="按次计费，单价待实测",
+        )
+    )
+
+    def _decide_fetch(state: AgentState) -> dict[str, Any] | None:
+        return next_fetch_action(
+            round_no=state.round,
+            rendered=bool(state.data.get("rendered")),
+            targets=targets,
+            fetched=fetched,
+            can_render=bool(row.llm_api_key) and not row.debug_mode,
+            thin_chars=_THIN_PAGE_CHARS,
+        )
+
+    def _observe_fetch(state: AgentState, result: ToolResult) -> None:
+        state.data.setdefault("bodies", []).append(int(result.meta.get("bodies", 0)))
+        state.data.setdefault("improved", []).append(int(result.meta.get("improved", 0)))
+        if result.meta.get("improved") is not None:
+            # 深渲染已执行过（无论改善多少），不再重复
+            state.data["rendered"] = True
+
+    fetch_loop = AgentLoop(
+        name="search.fetch",
+        registry=fetch_registry,
+        decide=_decide_fetch,
+        observe=_observe_fetch,
+        trace=fetch_trace,
+        max_rounds=3,
+        guard=lambda: check_cancelled(session, run),
+    )
+    await fetch_loop.run()
     fetched_ok = sum(1 for text in fetched.values() if text)
     phase_ms["fetch"] = int((time.perf_counter() - t0) * 1000) - phase_ms["search"]
 
@@ -1676,6 +1809,9 @@ async def _stage_search(
             # 每题在检索/抓取/正文三个环节各拿到多少——区分「没搜到」「抓取没名额」
             # 「抓到了但没正文」，否则只能看到总量、无法定位哪一题被饿死。
             "per_question": _per_question_stats(planner_plan, pending_pairs, targets, fetched),
+            # Agent 循环的每轮「决策 → 工具 → 观察」记录（工具名、入参摘要、成败、耗时）
+            "agent_trace": fetch_trace,
+            "tools": fetch_registry.schemas(),
             "site_pass": site_pass,
             # 分阶段耗时：search 慢到底是网络慢、抓取慢，还是收尾慢，一眼能看出来
             "phase_ms": {
@@ -2076,3 +2212,36 @@ async def request_cancel(session: AsyncSession, run_id: str) -> Run:
         await _drop_checkpoint(run.id)
     await session.refresh(run)
     return run
+
+
+#: 深渲染最多做一次：同一批 URL 重复调用不会有新结果。
+def next_fetch_action(
+    *,
+    round_no: int,
+    rendered: bool,
+    targets: list[str],
+    fetched: dict[str, str],
+    can_render: bool,
+    thin_chars: int,
+) -> dict[str, Any] | None:
+    """抓取循环的决策函数（纯函数，便于单测）。
+
+    第 1 轮抓全部目标；之后看观察到的正文情况，决定是否对「正文过短」的页面
+    做一次服务端渲染，做过了就收工。这就是 Agent 循环里「观察 → 再决策」那一步。
+
+    :param round_no: 当前轮次（从 1 开始）。
+    :param rendered: 是否已经做过深渲染。
+    :param targets: 待抓 URL。
+    :param fetched: 已抓到的 url → 正文。
+    :param can_render: 是否具备服务端渲染能力（有 key 且非调试模式）。
+    :param thin_chars: 正文短于该字符数视为「没抓到」。
+    :return: ``{"tool": 名, "args": {...}}`` 或 ``None``（收工）。
+    """
+    if round_no == 1:
+        return {"tool": "fetch.pages", "args": {"urls": targets}}
+    if rendered or not can_render:
+        return None
+    thin = [url for url in targets if len(fetched.get(url) or "") < thin_chars]
+    if not thin:
+        return None
+    return {"tool": "fetch.render", "args": {"urls": thin[:4]}}

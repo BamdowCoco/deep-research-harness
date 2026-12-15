@@ -19,7 +19,7 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from app.tools.sandbox import execute_code
+from app.agent.builtin import SANDBOX_TOOL, build_sandbox_registry
 
 
 class ApprovalState(TypedDict, total=False):
@@ -37,9 +37,23 @@ async def approval_node(state: ApprovalState) -> dict[str, Any]:
 
 
 async def execute_node(state: ApprovalState) -> dict[str, Any]:
-    """在沙箱里执行代码，结果回传。"""
-    result = await execute_code(state.get("code", ""))
-    return {"result": result.as_dict()}
+    """在沙箱里执行代码，结果回传。
+
+    走工具注册表而不是直接 import：沙箱是 Agent 的一件工具，
+    审批图与控制器用同一条调用路径（带 schema、统一留痕）。
+    """
+    registry = build_sandbox_registry()
+    result = await registry.call(SANDBOX_TOOL, {"code": state.get("code", "")})
+    if not result.ok:
+        return {
+            "result": {
+                "status": "error",
+                "stderr": result.error,
+                "stdout": "",
+                "ms": result.ms,
+            }
+        }
+    return {"result": result.data}
 
 
 def route_after_approval(state: ApprovalState) -> str:

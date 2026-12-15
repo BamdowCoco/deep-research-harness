@@ -1,0 +1,31 @@
+{
+ "source": "b20455fe-c3bd-41a9-92e9-3f1d8b3ededf",
+ "rows": [
+  {
+   "topic": "MCP 协议的消息结构与版本演进",
+   "run_id": "186d04fe-068e-480c-8017-a7f4e666d3d7",
+   "status": "completed",
+   "questions": 5,
+   "sources": 5,
+   "domains": [
+    "cloud.tencent.cn",
+    "futurumgroup.com",
+    "www.aisi.gov.uk",
+    "www.mcpjam.com",
+    "zenodo.org"
+   ],
+   "evidence": 6,
+   "covered_questions": 0,
+   "evidenced_questions": 1,
+   "citations": 5,
+   "verified_ratio": 1.0,
+   "chars": 3549,
+   "supplemented": 0,
+   "supplement_evidence": 0,
+   "model_queries": 0,
+   "rescued_by_supplement": 0,
+   "search_ms": 136613,
+   "dropped_rate": 0.0
+  }
+ ]
+}
