@@ -1,0 +1,124 @@
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="02-pipeline" name="主流程">
+    <mxGraphModel dx="1220" dy="1120" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1220" pageHeight="1120" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="s1" value="&lt;b&gt;POST /api/v1/runs&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;topic + 预算上限（步数 / token / 金额）+ allow_code&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#E8F1FF;strokeColor=#1F6FEB;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="40" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="s2" value="&lt;b&gt;queued&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;只入库排队，不阻塞请求&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="148" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="s3" value="&lt;b&gt;worker 认领 · SKIP LOCKED&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;写 worker_id 与租约；执行期间按 1/3 租约续期&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#E7F6EC;strokeColor=#1A7F37;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="256" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="s4" value="&lt;b&gt;profile · 判课题类型&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;10 类预设按关键词命中，未命中交模型现场生成&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="364" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="s5" value="&lt;b&gt;planner · 拆 3–5 个子问题&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;有模型 key 走模型，无 key 走规则（可复现）&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="472" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="s6" value="&lt;b&gt;search · 逐题检索&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;按 URL 去重落 sources；拉丁实体词走论文 / 代码仓通道&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="580" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="s7" value="&lt;b&gt;evidence · 抽句与判定&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;抽候选句 → 判能否回答该问题；不足则补检索&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="688" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="s8" value="&lt;b&gt;writer · 组织报告&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;按画像取证据、排序，生成带 [n] 角标的 Markdown&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="796" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="s9" value="&lt;b&gt;verifier · 逐条核对引用&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;引用句必须能在来源正文定位 → verified_ratio&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="904" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="s10" value="&lt;b&gt;completed · 落库与指标&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;证据数 / 引用数 / 可核查率 / 成本一并入库&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#E8F1FF;strokeColor=#1F6FEB;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="80" y="1012" width="560" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="a1" value="&lt;b&gt;预算闸门&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;每步开跑前读一次快照，超限抛 BudgetExceeded；&lt;br&gt;终态 budget_exhausted，已产报告保留并标 degraded&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFF6E0;strokeColor=#BF8700;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="720" y="148" width="460" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="a2" value="&lt;b&gt;取消&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;POST /runs/{id}/cancel；检索的并发监听每秒查、&lt;br&gt;取证每题查，秒级停下&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFF6E0;strokeColor=#BF8700;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="720" y="364" width="460" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="a3" value="&lt;b&gt;run_steps&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;每步写一行：输入、输出、耗时、token、成本；&lt;br&gt;SSE 与轨迹页都读它&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFF6E0;strokeColor=#BF8700;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="720" y="580" width="460" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="a4" value="&lt;b&gt;断点续跑&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;worker 被杀 → 租约过期回收 → 按 run_steps&lt;br&gt;跳过已完成节点接着跑&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFF6E0;strokeColor=#BF8700;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="720" y="796" width="460" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="02-pipeline-e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s1" target="s2">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s2" target="s3">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s3" target="s4">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s4" target="s5">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s5" target="s6">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s6" target="s7">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s7" target="s8">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s8" target="s9">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s9" target="s10">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e10" value="证据不足 → 补检索（有上限）" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="s7" target="s6">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="660" y="724" />
+              <mxPoint x="660" y="616" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e11" value="每步检查" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="s3" target="a1">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e12" value="落一行" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="s3" target="a3">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="660" y="292" />
+              <mxPoint x="660" y="628" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e13" value="可随时取消" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="s3" target="a2">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="660" y="292" />
+              <mxPoint x="660" y="412" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="02-pipeline-e14" value="崩溃后回收" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="s9" target="a4">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="660" y="940" />
+              <mxPoint x="660" y="844" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

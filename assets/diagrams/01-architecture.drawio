@@ -1,0 +1,143 @@
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="01-architecture" name="整体架构">
+    <mxGraphModel dx="1400" dy="960" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="960" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="client" value="&lt;b&gt;浏览器 · Vue 3 工作台&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;:5173 · 任务 / 轨迹 / 证据 / 报告 / 评测 / 设置&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#E8F1FF;strokeColor=#1F6FEB;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="520" y="40" width="360" height="78" as="geometry" />
+        </mxCell>
+        <mxCell id="api" value="&lt;b&gt;API 服务 · FastAPI&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;/api/v1 · :8200 · runs · events(SSE) · approvals · sandbox · evals · settings&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#E8F1FF;strokeColor=#1F6FEB;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="360" y="170" width="680" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="worker" value="&lt;b&gt;worker 进程&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;SKIP LOCKED 认领 · 租约续期 · 断点续跑&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#E7F6EC;strokeColor=#1A7F37;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="120" y="320" width="300" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="graph" value="&lt;b&gt;审批子图 · LangGraph&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;interrupt 挂起 → approve / reject 恢复&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#F3EEFF;strokeColor=#8250DF;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="470" y="320" width="260" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="sandbox" value="&lt;b&gt;沙箱容器 · Docker&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;无网络 · 只读根 · 非 root · 限额&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFF6E0;strokeColor=#BF8700;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="780" y="320" width="260" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="main" value="主链路（worker 进程内顺序执行）" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 6;fillColor=none;strokeColor=#B9C0C8;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=12;fontColor=#57606A;" vertex="1" parent="1">
+          <mxGeometry x="60" y="480" width="1000" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="n1" value="&lt;b&gt;profile&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;判课题类型&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="76" y="530" width="148" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n2" value="&lt;b&gt;planner&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;拆 3–5 子问题&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="240" y="530" width="148" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n3" value="&lt;b&gt;search&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;逐题检索 · 去重&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="404" y="530" width="148" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n4" value="&lt;b&gt;evidence&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;抽句 · 判能否回答&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="568" y="530" width="148" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n5" value="&lt;b&gt;writer&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;按画像组织 · [n]&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="732" y="530" width="148" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="n6" value="&lt;b&gt;verifier&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;引用句须见于原文&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFFFFF;strokeColor=#D0D7DE;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="896" y="530" width="148" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="deps" value="外部依赖" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 6;fillColor=none;strokeColor=#B9C0C8;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=12;fontColor=#57606A;" vertex="1" parent="1">
+          <mxGeometry x="1090" y="300" width="240" height="440" as="geometry" />
+        </mxCell>
+        <mxCell id="llm" value="&lt;b&gt;模型 · OpenAI 兼容&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;DeepSeek / 本地 vLLM&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#F6F8FA;strokeColor=#8B949E;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="1105" y="344" width="210" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="searchp" value="&lt;b&gt;搜索 provider&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;mock / SearXNG / Tavily&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#F6F8FA;strokeColor=#8B949E;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="1105" y="436" width="210" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="fetch" value="&lt;b&gt;抓取 · trafilatura&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;正文抽取 · 表格还原&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#F6F8FA;strokeColor=#8B949E;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="1105" y="528" width="210" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="sandboxm" value="&lt;b&gt;沙箱 · local / docker&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;AST 白名单 + 容器&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#F6F8FA;strokeColor=#8B949E;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="1105" y="620" width="210" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="store" value="存储" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 6;fillColor=none;strokeColor=#B9C0C8;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=12;fontColor=#57606A;" vertex="1" parent="1">
+          <mxGeometry x="70" y="720" width="960" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="mysql" value="&lt;b&gt;MySQL 8.4 · :3320&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;runs · run_steps · sources · evidence · reports · app_settings&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#F6F8FA;strokeColor=#8B949E;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="90" y="770" width="470" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="sqlite" value="&lt;b&gt;LangGraph checkpointer&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;data/checkpoints.db&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#F6F8FA;strokeColor=#8B949E;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="620" y="770" width="390" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="01-architecture-e1" value="HTTP / SSE" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="client" target="api">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e2" value="读写运行状态" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="api" target="mysql">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="30" y="225" />
+              <mxPoint x="30" y="820" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e3" value="建任务（queued）" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="api" target="worker">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="700" y="300" />
+              <mxPoint x="270" y="300" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e4" value="认领并执行" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="worker" target="main">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="270" y="455" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="n1" target="n2">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="n2" target="n3">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e7" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="n3" target="n4">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e8" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="n4" target="n5">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="n5" target="n6">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e10" value="证据不足 → 补检索" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="n4" target="n3">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="642" y="630" />
+              <mxPoint x="478" y="630" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e11" value="调用外部服务" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="main" target="deps">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1060" y="565" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e12" value="每步落库" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="main" target="store">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="560" y="700" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="01-architecture-e13" value="批准后执行" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="graph" target="sandbox">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

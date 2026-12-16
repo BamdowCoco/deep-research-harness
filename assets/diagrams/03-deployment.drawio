@@ -1,0 +1,60 @@
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="03-deployment" name="本地部署拓扑">
+    <mxGraphModel dx="1200" dy="820" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="820" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="host" value="宿主机（由 scripts/dev.ps1 起停）" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 6;fillColor=none;strokeColor=#B9C0C8;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=12;fontColor=#57606A;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="520" height="720" as="geometry" />
+        </mxCell>
+        <mxCell id="web" value="&lt;b&gt;Vite dev server&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;127.0.0.1:5173 · Vue 3 工作台&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#E8F1FF;strokeColor=#1F6FEB;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="70" y="110" width="460" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="api" value="&lt;b&gt;uvicorn · app.main:app&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;127.0.0.1:8200 · /api/v1&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#E7F6EC;strokeColor=#1A7F37;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="70" y="240" width="460" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="worker" value="&lt;b&gt;worker 进程&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;python -m app.worker.main&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#E7F6EC;strokeColor=#1A7F37;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="70" y="380" width="460" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="devps" value="&lt;b&gt;scripts/dev.ps1&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;start / stop / restart / status / logs&lt;br&gt;PID 与日志落在 .dev/&lt;br&gt;start -WithDb：顺带 docker compose 起 MySQL&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#F6F8FA;strokeColor=#8B949E;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="70" y="530" width="460" height="180" as="geometry" />
+        </mxCell>
+        <mxCell id="docker" value="Docker（docker compose）" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;dashPattern=8 6;fillColor=none;strokeColor=#B9C0C8;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=12;fontColor=#57606A;" vertex="1" parent="1">
+          <mxGeometry x="620" y="40" width="540" height="720" as="geometry" />
+        </mxCell>
+        <mxCell id="mysql" value="&lt;b&gt;mysql:8.4&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;宿主机 3320 → 容器 3306&lt;br&gt;utf8mb4 · 卷 mysql_data · healthcheck&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFF6E0;strokeColor=#BF8700;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="650" y="110" width="480" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="searxng" value="&lt;b&gt;searxng/searxng&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;宿主机 8888 · 仅 --profile search 时启动&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFF6E0;strokeColor=#BF8700;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="650" y="290" width="480" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="sandbox" value="&lt;b&gt;deep-research-sandbox:0.1&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;无网络 · 只读根 · 非 root · 256m（sandbox_mode=docker）&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#FFF6E0;strokeColor=#BF8700;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="650" y="450" width="480" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="compose" value="&lt;b&gt;起容器&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:11px' color='#57606A'&gt;docker compose up -d mysql&lt;br&gt;docker compose --profile search up -d searxng&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;arcSize=8;fillColor=#F6F8FA;strokeColor=#8B949E;strokeWidth=2;fontColor=#1F2328;fontSize=13;spacing=6;" vertex="1" parent="1">
+          <mxGeometry x="650" y="620" width="480" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="03-deployment-e1" value="HTTP / SSE" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;" edge="1" parent="1" source="web" target="api">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="03-deployment-e2" value="aiomysql :3320" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="api" target="mysql">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="03-deployment-e3" value="认领 / 落库" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="worker" target="mysql">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="03-deployment-e4" value="SEARCH_PROVIDER=searxng" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="api" target="searxng">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="03-deployment-e5" value="allow_code 批准后执行" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#7D8590;strokeWidth=2;endArrow=block;endFill=1;fontSize=11;fontColor=#57606A;dashed=1;dashPattern=6 4;" edge="1" parent="1" source="worker" target="sandbox">
+          <mxGeometry relative="1" as="geometry">
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
